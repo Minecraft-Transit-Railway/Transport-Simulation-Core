@@ -32,6 +32,11 @@ public final class Points implements SerializedDataBase {
 	private long leaseVehicleId;
 	private long leaseUntilMillis;
 	/**
+	 * When the current holder started holding the points, and when it was last actually on them.
+	 */
+	private long leaseStartMillis;
+	private long lastOnPointsMillis;
+	/**
 	 * Snapshot written by {@link #tick(long)} for the network form, so serializing needs no clock.
 	 */
 	private boolean lockedSnapshot;
@@ -39,6 +44,11 @@ public final class Points implements SerializedDataBase {
 
 	public static final long THROW_MILLIS = 3000;
 	public static final long LEASE_MILLIS = 1500;
+	/**
+	 * A vehicle that has only reserved the points (it is not on them yet) gives them up to another waiting vehicle after
+	 * this long, so two vehicles waiting for each other can't deadlock.
+	 */
+	public static final long MAX_RESERVE_MILLIS = 20000;
 	private static final long MANUAL_VEHICLE_ID = Long.MIN_VALUE;
 
 	Points(Position position, Angle angle, ObjectArrayList<Rail> exits) {
@@ -113,9 +123,20 @@ public final class Points implements SerializedDataBase {
 			return false;
 		}
 		if (isLocked(currentMillis) && leaseVehicleId != vehicleId) {
+			final boolean holderOnPoints = currentMillis - lastOnPointsMillis < LEASE_MILLIS;
+			if (holderOnPoints || currentMillis - leaseStartMillis < MAX_RESERVE_MILLIS) {
+				return false;
+			}
+			// The holder has only been reserving the points for too long without reaching them; let this vehicle have them
+		}
+		// Never throw points the vehicle itself is standing on
+		if (leaseVehicleId == vehicleId && currentMillis - lastOnPointsMillis < LEASE_MILLIS && currentExit != exit) {
 			return false;
 		}
 		// Reserve the points for this vehicle, so a second vehicle can't keep re-throwing them while they move
+		if (leaseVehicleId != vehicleId || !isLocked(currentMillis)) {
+			leaseStartMillis = currentMillis;
+		}
 		leaseVehicleId = vehicleId;
 		leaseUntilMillis = currentMillis + LEASE_MILLIS;
 		if (isThrowing()) {
@@ -136,6 +157,10 @@ public final class Points implements SerializedDataBase {
 	 */
 	public void hold(long vehicleId, int exit, long currentMillis) {
 		if (!isThrowing() && currentExit == exit && (!isLocked(currentMillis) || leaseVehicleId == vehicleId)) {
+			if (leaseVehicleId != vehicleId || !isLocked(currentMillis)) {
+				leaseStartMillis = currentMillis;
+			}
+			lastOnPointsMillis = currentMillis;
 			leaseVehicleId = vehicleId;
 			leaseUntilMillis = currentMillis + LEASE_MILLIS;
 		}
