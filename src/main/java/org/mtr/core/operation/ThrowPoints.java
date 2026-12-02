@@ -19,6 +19,10 @@ public final class ThrowPoints implements SerializedDataBase {
 	 */
 	private int exit;
 	/**
+	 * Which set of points at the node, by its direction ({@link org.mtr.core.tool.Angle} name), or empty for all of them.
+	 */
+	private String angle = "";
+	/**
 	 * Outcome, filled in by the simulation: see the {@code RESULT_} constants.
 	 */
 	private int result;
@@ -31,10 +35,15 @@ public final class ThrowPoints implements SerializedDataBase {
 	public static final int RESULT_LOCKED = 3;
 
 	public ThrowPoints(Position position, int exit) {
+		this(position, exit, "");
+	}
+
+	public ThrowPoints(Position position, int exit, String angle) {
 		x = position.getX();
 		y = position.getY();
 		z = position.getZ();
 		this.exit = exit;
+		this.angle = angle;
 	}
 
 	public ThrowPoints(ReaderBase readerBase) {
@@ -45,7 +54,7 @@ public final class ThrowPoints implements SerializedDataBase {
 		final Position position = new Position(x, y, z);
 		result = RESULT_NO_POINTS;
 		simulator.pointsManager.forEach(points -> {
-			if (points.position.equals(position)) {
+			if (points.position.equals(position) && (angle.isEmpty() || points.angle.name().equals(angle))) {
 				if (points.throwManually(exit, simulator.getCurrentMillis())) {
 					result = points.getTargetExit() == 0 ? RESULT_SET_NORMAL : RESULT_SET_REVERSE;
 					resultExit = points.getTargetExit();
@@ -79,6 +88,7 @@ public final class ThrowPoints implements SerializedDataBase {
 		y = readerBase.getLong("y", 0);
 		z = readerBase.getLong("z", 0);
 		exit = readerBase.getInt("exit", -1);
+		angle = readerBase.getString("angle", "");
 		result = readerBase.getInt("result", RESULT_NO_POINTS);
 		resultExit = readerBase.getInt("resultExit", 0);
 		exitCount = readerBase.getInt("exitCount", 0);
@@ -90,6 +100,7 @@ public final class ThrowPoints implements SerializedDataBase {
 		writerBase.writeLong("y", y);
 		writerBase.writeLong("z", z);
 		writerBase.writeInt("exit", exit);
+		writerBase.writeString("angle", angle);
 		writerBase.writeInt("result", result);
 		writerBase.writeInt("resultExit", resultExit);
 		writerBase.writeInt("exitCount", exitCount);
