@@ -30,6 +30,15 @@ import java.util.UUID;
 public class Vehicle extends VehicleSchema implements Utilities {
 
 	/**
+	 * How far before trailing points a vehicle stops when they are not set for it, and how far past them it still holds them.
+	 */
+	private static final double TRAILING_POINTS_CLEARANCE = 4;
+	/**
+	 * Extra distance beyond braking and throw time at which a vehicle asks for points ahead.
+	 */
+	private static final double POINTS_REQUEST_EXTRA_DISTANCE = 30;
+
+	/**
 	 * The amount of time to check for a blocked status again after detecting a blocked status.
 	 */
 	private long stoppingCooldown;
@@ -423,6 +432,8 @@ public class Vehicle extends VehicleSchema implements Utilities {
 				if (stoppingCooldown > 0) {
 					stoppingPoint = Math.min(vehicleExtraData.getStoppingPoint(), pathStoppingPoint);
 				} else {
+					holdPointsUnderVehicle(currentIndex);
+					requestPointsAhead(currentIndex, safeStoppingDistance + speed * Points.THROW_MILLIS + POINTS_REQUEST_EXTRA_DISTANCE);
 					final double railBlockedDistance = railBlockedDistance(currentIndex, railProgress, safeStoppingDistance, vehiclePositions, true, false);
 					if (railBlockedDistance < 0) {
 						stoppingPoint = pathStoppingPoint;
@@ -632,8 +643,11 @@ public class Vehicle extends VehicleSchema implements Utilities {
 			}
 
 			final double blockedStartOffset = Math.max(0, pathData.getStartDistance() - checkRailProgress);
+			final double pointsBlockedOffset = secondPass ? -1 : getPointsBlockedOffset(pathData, checkRailProgress, checkRailProgressEnd);
 
-			if (checkAndBlockSignal(index, vehiclePositions, reserveRail, secondPass)) {
+			if (pointsBlockedOffset >= 0) {
+				return pointsBlockedOffset;
+			} else if (checkAndBlockSignal(index, vehiclePositions, reserveRail, secondPass)) {
 				return blockedStartOffset;
 			} else if (Utilities.isIntersecting(pathData.getStartDistance(), pathData.getEndDistance(), checkRailProgress, checkRailProgressEnd)) {
 				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, checkRailProgress, checkRailProgressEnd);
@@ -652,6 +666,73 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		}
 
 		return -1;
+	}
+
+	/**
+	 * Points (turnouts) on a path segment that are ahead of the vehicle and within the checked range must be set and locked
+	 * for this vehicle before it may pass. Facing points sit at the start of the segment, trailing points at its end.
+	 * Asking for them starts a throw if they are free. Server-side only.
+	 *
+	 * @return the distance from {@code checkRailProgress} at which the vehicle must stop, or {@code -1} if the points are clear
+	 */
+	private double getPointsBlockedOffset(PathData pathData, double checkRailProgress, double checkRailProgressEnd) {
+		if (isClientside || transportMode != TransportMode.TRAIN) {
+			return -1;
+		}
+		final Rail rail = pathData.getRail();
+		final double[] nodeDistances = {pathData.getStartDistance(), pathData.getEndDistance()};
+		final Position[] nodes = {pathData.getStartPosition(), pathData.getEndPosition()};
+		for (int i = 0; i < 2; i++) {
+			if (nodeDistances[i] <= railProgress || nodeDistances[i] > checkRailProgressEnd) {
+				continue;
+			}
+			final Points points = data.pointsManager.getPointsForRailEnd(rail, nodes[i]);
+			if (points != null && !points.request(id, points.getExitIndex(rail), data.getCurrentMillis())) {
+				return Math.max(0, nodeDistances[i] - checkRailProgress - (i == 0 ? 0 : TRAILING_POINTS_CLEARANCE));
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * Ask for points far enough ahead that they can finish moving before the vehicle has to brake for them.
+	 */
+	private void requestPointsAhead(int currentIndex, double lookAheadDistance) {
+		final double endProgress = railProgress + lookAheadDistance;
+		for (int index = currentIndex; index < vehicleExtraData.immutablePath.size(); index++) {
+			final PathData pathData = vehicleExtraData.immutablePath.get(index);
+			if (pathData.getStartDistance() > endProgress) {
+				break;
+			}
+			getPointsBlockedOffset(pathData, railProgress, endProgress);
+		}
+	}
+
+	/**
+	 * Keep every set of points the vehicle is standing on locked, so nothing can throw them under it.
+	 */
+	private void holdPointsUnderVehicle(int currentIndex) {
+		if (isClientside || transportMode != TransportMode.TRAIN) {
+			return;
+		}
+		final double rearProgress = railProgress - vehicleExtraData.getTotalVehicleLength() - TRAILING_POINTS_CLEARANCE;
+		for (int index = currentIndex; index >= 0; index--) {
+			final PathData pathData = vehicleExtraData.immutablePath.get(index);
+			if (pathData.getEndDistance() < rearProgress) {
+				break;
+			}
+			final Rail rail = pathData.getRail();
+			final double[] nodeDistances = {pathData.getStartDistance(), pathData.getEndDistance()};
+			final Position[] nodes = {pathData.getStartPosition(), pathData.getEndPosition()};
+			for (int i = 0; i < 2; i++) {
+				if (nodeDistances[i] >= rearProgress && nodeDistances[i] <= railProgress + TRAILING_POINTS_CLEARANCE) {
+					final Points points = data.pointsManager.getPointsForRailEnd(rail, nodes[i]);
+					if (points != null) {
+						points.hold(id, points.getExitIndex(rail), data.getCurrentMillis());
+					}
+				}
+			}
+		}
 	}
 
 	/**
