@@ -440,7 +440,10 @@ public class Vehicle extends VehicleSchema implements Utilities {
 					stoppingPoint = Math.min(vehicleExtraData.getStoppingPoint(), pathStoppingPoint);
 				} else {
 					holdPointsUnderVehicle(currentIndex);
-					requestPointsAhead(currentIndex, safeStoppingDistance + speed * Points.THROW_MILLIS + POINTS_REQUEST_EXTRA_DISTANCE);
+					// Look ahead as if already at the line speed: a vehicle pulling away keeps accelerating, so judging by its
+					// current speed would ask for the points too late and it would have to stop while they move
+					final double plannedSpeed = Math.max(speed, vehicleExtraData.immutablePath.get(currentIndex).getSpeedLimitMetersPerMillisecond());
+					requestPointsAhead(currentIndex, 0.5 * plannedSpeed * plannedSpeed / vehicleExtraData.getDeceleration() + plannedSpeed * Points.THROW_MILLIS + POINTS_REQUEST_EXTRA_DISTANCE);
 					final double railBlockedDistance = railBlockedDistance(currentIndex, railProgress, safeStoppingDistance, vehiclePositions, true, false);
 					if (railBlockedDistance < 0) {
 						stoppingPoint = pathStoppingPoint;
