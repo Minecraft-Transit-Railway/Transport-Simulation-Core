@@ -233,7 +233,10 @@ public interface Utilities {
 			if (offset < 0) {
 				offset += totalDegrees;
 			}
-			return min + offset;
+			// Match the old iterative behaviour for ranges narrower than the period, where the
+			// first value at or above the minimum may still overshoot the maximum.
+			final long result = min + offset;
+			return result > max ? result - totalDegrees : result;
 		} else {
 			long offset = Math.floorMod(max, totalDegrees) - valueRemainder;
 			if (offset < 0) {
@@ -252,7 +255,8 @@ public interface Utilities {
 		}
 
 		if (value < min) {
-			return min + floorMod(value - min, totalDegrees);
+			final double result = min + floorMod(value - min, totalDegrees);
+			return result > max ? result - totalDegrees : result;
 		} else {
 			return max - floorMod(max - value, totalDegrees);
 		}

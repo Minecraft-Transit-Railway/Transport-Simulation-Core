@@ -112,11 +112,21 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	}
 
 	/**
-	 * Keep jam age stable when the simulator deliberately skips wall-clock time after exhausting its
-	 * catch-up budget. Otherwise scheduler load shedding alone could report every vehicle as jammed.
+	 * Keep jam age, cooldowns and an active platform dwell in sync when the simulator deliberately
+	 * skips wall-clock time after exhausting its catch-up budget. Otherwise scheduler load shedding
+	 * alone could report every vehicle as jammed, leave door/stopping timers stuck in the past, or
+	 * make a train dwell for the skipped interval all over again.
 	 */
 	public void skipSimulationTime(long skippedMillis) {
 		lastMovementMillis += skippedMillis;
+		stoppingCooldown = Math.max(0, stoppingCooldown - skippedMillis);
+		manualCooldown = Math.max(0, manualCooldown - skippedMillis);
+		doorCooldown = Math.max(0, doorCooldown - skippedMillis);
+		if (getIsOnRoute() && speed == 0 && elapsedDwellTime > 0) {
+			// Only advance a dwell that is actually in progress; a train waiting behind a signal keeps
+			// elapsedDwellTime at zero and must not be treated as if it had served a platform.
+			elapsedDwellTime += skippedMillis;
+		}
 	}
 
 	public void initVehiclePositions(Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions) {
@@ -173,8 +183,9 @@ public class Vehicle extends VehicleSchema implements Utilities {
 				// Remove entities that have dismounted
 				vehicleExtraData.removeRidingEntitiesIf(vehicleRidingEntity -> !simulator.isRiding(vehicleRidingEntity.uuid, id));
 
-				// Check jam status
-				if (simulator.getCurrentMillis() - lastMovementMillis >= JAM_THRESHOLD) {
+				// Check jam status. Only vehicles that are actually on a route can jam it; vehicles
+				// parked in a siding are expected to be stationary and must not block their own departure.
+				if (getIsOnRoute() && simulator.getCurrentMillis() - lastMovementMillis >= JAM_THRESHOLD) {
 					simulator.markRouteJammed(vehicleExtraData.getPreviousRouteId());
 					simulator.markRouteJammed(vehicleExtraData.getThisRouteId());
 					simulator.markRouteJammed(vehicleExtraData.getNextRouteId());
@@ -262,7 +273,9 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		final double deploymentProgress = vehicleExtraData.getDefaultPosition() + Siding.ACCELERATION_DEFAULT;
 		final int currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, deploymentProgress);
 		final double deploymentClearance = vehicleExtraData.getTotalVehicleLength() + transportMode.stoppingSpace;
-		return currentIndex >= 0 && railBlockedDistance(currentIndex, deploymentProgress, deploymentClearance, vehiclePositions, true, false) >= 0;
+		// Probe without reserving signals. A failed deployment attempt must not leave stale reservations
+		// behind; reservations are written when the vehicle actually starts and moves.
+		return currentIndex >= 0 && railBlockedDistance(currentIndex, deploymentProgress, deploymentClearance, vehiclePositions, false, false) >= 0;
 	}
 
 	public long getDepartureIndex() {
@@ -635,7 +648,8 @@ public class Vehicle extends VehicleSchema implements Utilities {
 			if (!transportMode.continuousMovement) {
 				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, railProgress - vehicleExtraData.getTotalVehicleLength(), railProgress - 0.01);
 				if (blockedBounds.rightDouble() - blockedBounds.leftDouble() > 0.01) {
-					if (getIsOnRoute() && index >= 0) {
+					// Include index 0 so a vehicle that has just left the siding reserves its first segment.
+					if (getIsOnRoute()) {
 						Data.put(vehiclePositions, position1, position2, vehiclePosition -> {
 							final VehiclePosition newVehiclePosition = vehiclePosition == null ? new VehiclePosition() : vehiclePosition;
 							newVehiclePosition.addSegment(blockedBounds.leftDouble(), blockedBounds.rightDouble(), id);
