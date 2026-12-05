@@ -88,6 +88,8 @@ public class Simulator extends Data implements Utilities {
 	private final LongOpenHashSet jammedRouteIds = new LongOpenHashSet();
 	private final LongOpenHashSet previouslyJammedRouteIds = new LongOpenHashSet();
 
+	private static final Client[] EMPTY_CLIENTS = new Client[0];
+
 	/**
 	 * If the simulation falls more than this many milliseconds behind wall clock, log a notice and
 	 * fast-forward in one-second slices until caught up. Picked at two minutes as a balance between
@@ -471,7 +473,8 @@ public class Simulator extends Data implements Utilities {
 				vehiclePositionsForTransportMode.add(new Object2ObjectAVLTreeMap<>());
 			});
 
-			rails.forEach(rail -> rail.tick1(this));
+			final Client[] clientsSnapshot = clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]);
+			rails.forEach(rail -> rail.tick1(clientsSnapshot));
 			rails.forEach(rail -> rail.tick2(millisElapsed));
 			depots.forEach(Depot::tick);
 
