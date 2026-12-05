@@ -1,13 +1,12 @@
 package org.mtr.core.data;
 
-import org.mtr.core.serializer.JsonReader;
-import org.mtr.core.simulation.Simulator;
-import org.mtr.core.tool.Utilities;
-
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mtr.core.serializer.JsonReader;
+import org.mtr.core.simulation.Simulator;
+import org.mtr.core.tool.Utilities;
 
 import java.nio.file.Paths;
 
