@@ -228,17 +228,34 @@ public class Simulator extends Data implements Utilities {
 	 * Fast-forward the listed depots through one full in-game day in one-second slices, leaving
 	 * the simulator's clock unchanged. Used by the dashboard "instant deploy" button so depot
 	 * vehicles are immediately spawned on every siding.
+	 *
+	 * <p>Jam state is rotated once per synthetic second and restored afterwards. This mirrors a
+	 * normal tick's one-tick hand-off, while preventing congestion encountered during the replay
+	 * from suppressing deployment for the whole day or leaking into the live simulation.</p>
 	 */
 	public void instantDeployDepots(ObjectArrayList<Depot> depotsToInstantDeploy) {
 		final long oldLastMillis = lastMillis;
 		final long oldCurrentMillis = getCurrentMillis();
-		for (int i = 0; i < MILLIS_PER_DAY; i += MILLIS_PER_SECOND) {
-			lastMillis = getCurrentMillis();
-			setCurrentMillis(lastMillis + MILLIS_PER_SECOND);
-			depotsToInstantDeploy.forEach(depot -> depot.savedRails.forEach(siding -> siding.simulateVehicles(MILLIS_PER_SECOND, null)));
+		final LongOpenHashSet oldJammedRouteIds = new LongOpenHashSet(jammedRouteIds);
+		final LongOpenHashSet oldPreviouslyJammedRouteIds = new LongOpenHashSet(previouslyJammedRouteIds);
+
+		try {
+			for (int i = 0; i < MILLIS_PER_DAY; i += MILLIS_PER_SECOND) {
+				lastMillis = getCurrentMillis();
+				setCurrentMillis(lastMillis + MILLIS_PER_SECOND);
+				previouslyJammedRouteIds.clear();
+				previouslyJammedRouteIds.addAll(jammedRouteIds);
+				jammedRouteIds.clear();
+				depotsToInstantDeploy.forEach(depot -> depot.savedRails.forEach(siding -> siding.simulateVehicles(MILLIS_PER_SECOND, null)));
+			}
+		} finally {
+			lastMillis = oldLastMillis;
+			setCurrentMillis(oldCurrentMillis);
+			jammedRouteIds.clear();
+			jammedRouteIds.addAll(oldJammedRouteIds);
+			previouslyJammedRouteIds.clear();
+			previouslyJammedRouteIds.addAll(oldPreviouslyJammedRouteIds);
 		}
-		lastMillis = oldLastMillis;
-		setCurrentMillis(oldCurrentMillis);
 	}
 
 	/**
