@@ -22,7 +22,7 @@
 		"@angular/router": "^22.3.3",
 		"@iconify-icons/fluent": "^2.0.8",
 		"@iconify-icons/mdi": "^2.0.0",
-		"@jsverse/transloco": "^8.4.0",
+		"@jsverse/transloco": "^8.4.1",
 		"@primeuix/themes": "^3.1.1",
 		"iconify-icon": "^3.0.5",
 		"primeng": "^22.1.6",
@@ -38,7 +38,7 @@
 		"@types/three": "^0.187.0",
 		"angular-eslint": "22.8.0",
 		"baseline-browser-mapping": "^2.11.44",
-		"eslint": "^10.16.0",
+		"eslint": "^10.17.0",
 		"typescript-eslint": "8.75.0"
 	}
 }
