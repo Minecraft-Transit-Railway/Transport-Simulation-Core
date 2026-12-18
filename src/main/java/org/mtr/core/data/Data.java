@@ -53,6 +53,7 @@ public abstract class Data {
 	public final Object2ObjectOpenHashMap<Position, Rail> runwaysInbound = new Object2ObjectOpenHashMap<>();
 	public final ObjectOpenHashSet<Position> runwaysOutbound = new ObjectOpenHashSet<>();
 	public final Long2ObjectOpenHashMap<Position> platformIdToPosition = new Long2ObjectOpenHashMap<>();
+	public final PointsManager pointsManager = new PointsManager();
 
 	public void sync() {
 		try {
@@ -61,6 +62,7 @@ public abstract class Data {
 			positionsToRail.clear();
 			rails.forEach(rail -> rail.writePositionsToRailCache(positionsToRail));
 			rails.forEach(rail -> rail.writeConnectedRailsCacheFromMap(positionsToRail));
+			pointsManager.rebuild(positionsToRail);
 
 			// clear runways
 			// write runways
