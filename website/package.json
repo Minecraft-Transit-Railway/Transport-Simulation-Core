@@ -12,7 +12,7 @@
 	},
 	"private": true,
 	"dependencies": {
-		"@angular-eslint/builder": "^22.8.0",
+		"@angular-eslint/builder": "^22.9.0",
 		"@angular/animations": "^22.3.4",
 		"@angular/common": "^22.3.4",
 		"@angular/compiler": "^22.3.4",
@@ -36,7 +36,7 @@
 		"@angular/compiler-cli": "^22.3.4",
 		"@eslint/js": "^10.0.1",
 		"@types/three": "^0.188.0",
-		"angular-eslint": "22.8.0",
+		"angular-eslint": "22.9.0",
 		"baseline-browser-mapping": "^2.11.46",
 		"eslint": "^10.17.0",
 		"typescript-eslint": "8.77.0"
