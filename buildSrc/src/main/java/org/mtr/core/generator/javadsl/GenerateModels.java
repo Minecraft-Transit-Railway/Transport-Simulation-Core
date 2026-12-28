@@ -4,6 +4,7 @@ import org.gradle.api.DefaultTask;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.FileSystemOperations;
+import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.*;
 
@@ -25,6 +26,13 @@ public abstract class GenerateModels extends DefaultTask {
 	@Input
 	public abstract Property<String> getRootPackage();
 
+	@Input
+	public abstract ListProperty<String> getAdditionalRootPackages();
+
+	@Input
+	@Optional
+	public abstract Property<String> getTypeScriptPackage();
+
 	@OutputDirectory
 	public abstract DirectoryProperty getOutputDirectory();
 
@@ -33,10 +41,12 @@ public abstract class GenerateModels extends DefaultTask {
 
 	@TaskAction
 	public void generate() throws IOException {
+		final var roots = new java.util.ArrayList<>(getAdditionalRootPackages().getOrElse(java.util.List.of()));
+		roots.add(getRootPackage().get());
 		final var sources = SpecGenerator.generate(
 				getModelSources().getFiles().stream().map(File::toPath).sorted().toList(),
 				getModelClasspath().getFiles().stream().map(File::toPath).toList(),
-				getRootPackage().get()
+				roots, getTypeScriptPackage().getOrNull()
 		);
 		final var staging = getTemporaryDir().toPath().resolve("sources");
 		getFiles().delete(spec -> spec.delete(staging));

@@ -4,6 +4,7 @@ import org.apache.tools.ant.filters.ReplaceTokens
 import org.mtr.core.Generator
 import org.mtr.core.WebserverSetup
 import org.mtr.core.generator.javadsl.Generate
+import org.mtr.core.generator.javadsl.GenerateModelSymbols
 import org.mtr.core.generator.javadsl.GenerateModels
 
 plugins {
@@ -77,7 +78,16 @@ publishing {
 }
 
 // Let the IDE and the generator resolve the same declarations without compiling them into main.
-val dataModel = sourceSets.create("dataModel")
+val modelSymbols = tasks.register<GenerateModelSymbols>("generateModelSymbols") {
+	businessSources.from(fileTree("src/main/java/org/mtr") {
+		include("core/data/*.java", "core/oba/*.java", "core/operation/*.java", "core/map/*.java",
+			"core/integration/*.java", "legacy/data/*.java", "core/tool/Angle.java", "core/serializer/ReaderBase.java")
+	})
+	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/symbols/java"))
+}
+val dataModel = sourceSets.create("dataModel") {
+	java.srcDir(modelSymbols)
+}
 dependencies {
 	add(dataModel.compileOnlyConfigurationName, files(Generate::class.java.protectionDomain.codeSource.location.toURI()))
 	add(dataModel.compileOnlyConfigurationName, "it.unimi.dsi:fastutil:+")
@@ -86,19 +96,35 @@ tasks.named<JavaCompile>(dataModel.compileJavaTaskName) {
 	enabled = false
 }
 
-val generateModels = tasks.register<GenerateModels>("generateModels") {
+fun GenerateModels.configureCoreModels() {
 	modelSources.from(dataModel.java)
 	modelClasspath.from(dataModel.compileClasspath)
 	rootPackage.set("org.mtr.core")
+	additionalRootPackages.add("org.mtr.legacy")
+}
+val generateModels = tasks.register<GenerateModels>("generateModels") {
+	configureCoreModels()
 	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/main/java"))
 }
+val generateMapDtos = tasks.register<GenerateModels>("generateMapDtos") {
+	configureCoreModels()
+	typeScriptPackage.set("org.mtr.core.map")
+	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/map/typescript"))
+}
 
-val migratedDataSchemas = setOf("PositionSchema")
+// Old names are scoped by schema folder. In particular, data.Position and oba.Position differ.
+val migratedSchemas = mapOf(
+	"data" to setOf("PositionSchema", "StationExitSchema")
+)
+val obsoleteSchemaSources = migratedSchemas.flatMap { (module, names) ->
+	val path = if (module == "legacy") "legacy/generated/data" else "core/generated/$module"
+	names.map { "org/mtr/$path/$it.java" }
+}
 sourceSets.main {
 	java.srcDir(generateModels)
 	// Old generated files may remain in src after clean.
 	java.exclude("org/mtr/core/generated/*Schema.java")
-	migratedDataSchemas.forEach { java.exclude("org/mtr/core/generated/data/$it.java") }
+	java.exclude(obsoleteSchemaSources)
 }
 sourceSets.test { java.exclude("org/mtr/core/generated/SchemaTests.java") }
 
@@ -140,7 +166,7 @@ tasks {
 
 	javadoc {
 		exclude("org/mtr/core/generated/*Schema.java")
-		migratedDataSchemas.forEach { exclude("org/mtr/core/generated/data/$it.java") }
+		exclude(obsoleteSchemaSources)
 		// Suppress "missing" doclint only (generated classes don't need javadoc)
 		(options as StandardJavadocDocletOptions).addStringOption("Xdoclint:all,-missing", "-quiet")
 	}
@@ -168,7 +194,8 @@ tasks {
 	}
 
 	val generateSchemaClassesTask = register("generateSchemaClasses") {
-		inputs.property("migratedDataSchemas", migratedDataSchemas)
+		inputs.property("migratedSchemas", migratedSchemas)
+		inputs.files(generateMapDtos)
 		description = "Generate the schema classes"
 		inputs.dir("buildSrc/src/main/resources/schema")
 		outputs.dir("src/main/java/org/mtr/core/generated")
@@ -176,13 +203,17 @@ tasks {
 		outputs.dir("website/src/app/entity/generated")
 
 		doLast {
-			Generator.generateJavaExcept(project, "schema/data", "core/generated/data", migratedDataSchemas, "core.data", "core.simulation")
-			Generator.generateJava(project, "schema/legacy", "legacy/generated/data", "core.data", "legacy.data")
-			Generator.generateJava(project, "schema/integration", "core/generated/integration", "core.data", "core.integration")
-			Generator.generateJava(project, "schema/map", "core/generated/map", "core.map")
-			Generator.generateJava(project, "schema/oba", "core/generated/oba", "core.oba")
-			Generator.generateJava(project, "schema/operation", "core/generated/operation", "core.data", "core.operation")
-			Generator.generateTypeScript(project, "schema/map", "website/src/app/entity/generated")
+			fun legacy(module: String, vararg imports: String) {
+				val path = if (module == "legacy") "legacy/generated/data" else "core/generated/$module"
+				Generator.generateJavaExcept(project, "schema/$module", path, migratedSchemas[module].orEmpty(), *imports)
+			}
+			legacy("data", "core.data", "core.simulation")
+			legacy("legacy", "core.data", "legacy.data")
+			legacy("integration", "core.data", "core.integration")
+			legacy("map", "core.map")
+			legacy("oba", "core.oba")
+			legacy("operation", "core.data", "core.operation")
+			Generator.mergeTypeScript(project, "schema/map", "website/src/app/entity/generated", generateMapDtos.get().outputDirectory.get().asFile)
 		}
 	}
 

@@ -138,6 +138,23 @@ public final class Generator {
 	 *                   written (e.g. {@code "website/src/app/entity/generated"})
 	 */
 	public static void generateTypeScript(Project project, String inputPath, String outputPath) {
+		writeTypeScript(project, inputPath, project.getProjectDir().toPath().resolve(outputPath), null);
+	}
+
+	/** Publish only after both generators have finished. The target owns the generated DTO files. */
+	public static void mergeTypeScript(Project project, String inputPath, String outputPath, java.io.File models) throws java.io.IOException {
+		final Path staging = project.getLayout().getBuildDirectory().dir("tmp/modelDtos/" + inputPath).get().getAsFile().toPath();
+		FileUtils.cleanDirectory(Files.createDirectories(staging).toFile());
+		writeTypeScript(project, inputPath, staging, models.toPath());
+		project.sync(spec -> {
+			spec.from(staging.toFile());
+			spec.from(models);
+			spec.into(project.file(outputPath));
+			spec.preserve(pattern -> pattern.exclude("*.ts"));
+		});
+	}
+
+	private static void writeTypeScript(Project project, String inputPath, Path generatedPath, Path models) {
 		final Object2ObjectAVLTreeMap<String, SchemaParserTypeScript> schemaParsers = new Object2ObjectAVLTreeMap<>();
 
 		try (final Stream<Path> schemasStream = Files.list(project.getRootDir().toPath().resolve("buildSrc/src/main/resources").resolve(inputPath))) {
@@ -154,20 +171,21 @@ public final class Generator {
 					schemaParsers.put(Utilities.formatRefNameRaw(fileName), new SchemaParserTypeScript(schemaClass, extendsClassName, jsonObject));
 					schemaClass.imports.remove(Utilities.formatRefNameRaw(fileName));
 				} catch (Exception e) {
-					LOGGER.error("", e);
+					throw new IllegalArgumentException("Invalid DTO schema " + path, e);
 				}
 			});
 		} catch (Exception e) {
-			LOGGER.error("", e);
+			throw new IllegalArgumentException("Cannot read DTO schemas " + inputPath, e);
 		}
 
-		final Path generatedPath = project.getProjectDir().toPath().resolve(outputPath);
-
 		schemaParsers.forEach((className, schemaParserTypeScript) -> {
+			if (models != null && Files.isRegularFile(models.resolve(className + ".ts"))) {
+				return;
+			}
 			try {
 				FileUtils.write(generatedPath.resolve(className + ".ts").toFile(), schemaParserTypeScript.generateSchemaClass(schemaParsers), StandardCharsets.UTF_8);
 			} catch (Exception e) {
-				LOGGER.error("", e);
+				throw new IllegalArgumentException("Cannot write DTO " + className, e);
 			}
 		});
 	}
