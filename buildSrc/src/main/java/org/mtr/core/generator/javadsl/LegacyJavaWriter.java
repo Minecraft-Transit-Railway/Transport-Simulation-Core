@@ -20,8 +20,11 @@ final class LegacyJavaWriter {
 				.append("import org.mtr.core.serializer.ReaderBase;\n")
 				.append("import org.mtr.core.serializer.SerializedDataBase;\n")
 				.append("import org.mtr.core.serializer.WriterBase;\n\n")
-				.append("// Generated from a Java data model. Do not edit.\n")
-				.append("public abstract class ").append(model.name());
+				.append("// Generated from a Java data model. Do not edit.\n");
+		if (elements.getTypeElement("org.jspecify.annotations.NullMarked") != null) {
+			source.append("@org.jspecify.annotations.NullMarked\n");
+		}
+		source.append("public abstract class ").append(model.name());
 		if (model.superclass() != null) {
 			source.append(" extends ").append(model.superclass());
 		}

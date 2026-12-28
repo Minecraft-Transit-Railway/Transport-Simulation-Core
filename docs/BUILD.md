@@ -44,10 +44,9 @@ task rewrites [`src/main/VersionTemplate.java`](../src/main/VersionTemplate.java
 ./gradlew setupWebserver         # package Angular app into WebserverResources
 ```
 
-These tasks read JSON schemas from `buildSrc/src/main/resources/schema/<area>/` and write
-generated Java / TypeScript into `src/main/java/org/mtr/core/generated/`,
-`src/main/java/org/mtr/legacy/generated/`, and `website/src/app/entity/generated/`.
-All output directories are git-ignored. See [SCHEMA.md](SCHEMA.md) for the schema mini-language.
+The data model generator reads `src/dataModel/java`. It writes Java to
+`build/generated/sources/dataModel/main/java` and publishes map DTOs to
+`website/src/app/entity/generated/`. See [SCHEMA.md](SCHEMA.md) for the Java DSL.
 
 `setupWebserver` packages the built Angular app into the `WebserverResources` Java class
 served at `/`. This means the website must be built (`cd website && npm run build`) before
@@ -90,8 +89,8 @@ Transport-Simulation-Core/
 ├── settings.gradle.kts
 ├── gradle.properties        ← project version etc.
 ├── buildSrc/                ← Gradle plugin: schema generator + webserver-resources packer
-│   └── src/main/resources/schema/<area>/*.json   ← authoring schemas (see SCHEMA.md)
 ├── src/
+│   ├── dataModel/java/                          ← model declarations (see SCHEMA.md)
 │   ├── main/
 │   │   ├── VersionTemplate.java                  ← rewritten to Version.java each build
 │   │   ├── java/org/mtr/core/                    ← backend source

@@ -1,90 +1,57 @@
 # Schemas and Code Generation
 
-> Most of the data model is **generated** from JSON schemas at build time. This document
-> covers the schema mini-language, the regen workflow, and the rules for editing it.
+## Java data models
 
-## Layout
+Edit the model in [src/dataModel/java](../src/dataModel/java), for example
+[PositionSpec.java](../src/dataModel/java/org/mtr/core/data/PositionSpec.java)
+or [StationExitSpec.java](../src/dataModel/java/org/mtr/core/data/StationExitSpec.java).
+Run `./gradlew generateModels` for Java or `./gradlew generateSchemaClasses` for
+Java and website DTOs. The main source set consumes the Java output under
+`build/generated/sources/dataModel/main/java`. Classes in different packages,
+such as data.Position and oba.Position, have independent declarations.
 
-Authoring schemas live under
-[`buildSrc/src/main/resources/schema/`](../buildSrc/src/main/resources/schema/). Each
-sub-folder is a separate "domain" with its own output package:
+Reload the Gradle project in IntelliJ IDEA to import the `dataModel` source set.
+Its compile classpath supplies the `org.mtr.core.generator.javadsl` annotations
+and FastUtil to both the IDE and the generator. Gradle disables
+`compileDataModelJava`. The generator analyzes the declarations without emitting
+class files or depending on compiled main classes.
 
-| Folder         | Used for                                                                 | Java output                          | TypeScript output                       |
-|----------------|--------------------------------------------------------------------------|--------------------------------------|-----------------------------------------|
-| `data/`        | Persisted simulation state — stations, routes, vehicles, sidings, etc.   | `org.mtr.core.generated.data`        | —                                       |
-| `legacy/`      | Backwards-compatible loaders for old save formats.                       | `org.mtr.legacy.generated.data`      | —                                       |
-| `integration/` | `Request` / `Response` envelope and DTOs shared with embedded hosts.     | `org.mtr.core.generated.integration` | —                                       |
-| `map/`         | DTOs returned by `/mtr/api/map/*` and consumed by the Angular dashboard. | `org.mtr.core.generated.map`         | `website/src/app/entity/generated/map/` |
-| `oba/`         | DTOs returned by `/oba/api/where/*`.                                     | `org.mtr.core.generated.oba`         | —                                       |
-| `operation/`   | DTOs for the in-process operation queue (`get_data`, `update_data`, …).  | `org.mtr.core.generated.operation`   | —                                       |
+The generator reads explicitly annotated `@Generate` top-level classes
+ending in `Spec`. It inserts `generated` after the configured root package
+(`org.mtr.core` here) and emits an abstract `XxxSchema` class using
+the existing reader and writer APIs. Use `@Final` for constructor fields and
+`@SerializedName` for a different JSON or MessagePack key. Mutable fields
+keep their values when a key is absent during updates. Model declarations and
+annotations stay off the runtime classpath.
 
-The mapping is wired in [`build.gradle.kts`](../build.gradle.kts) under the
-`generateSchemaClasses` task (which also generates TypeScript for the `map/` domain).
-
-## Regenerating
-
-```bash
-./gradlew generateSchemaClasses
-./gradlew setupWebserver
-```
-
-Run `generateSchemaClasses` whenever you touch a schema. The output folders are git-ignored,
-so the generated sources are produced fresh per build environment.
-
-Run `setupWebserver` to package the built Angular app into the `WebserverResources` Java class
-served at `/`. This means the website must be built (`cd website && npm run build`) before
-this Gradle task if you want the dashboard bundled into the jar.
-
-## Schema mini-language
-
-Each schema file is a JSON object that the [`Generator`](../buildSrc/src/main/java/org/mtr/core/Generator.java)
-translates into a Java class and (for the `map/` domain) a TypeScript class.
-
-The top-level keys are:
-
-| Key           | Type                           | Meaning                                                                                                                                              |
-|---------------|--------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `extends`     | `{"$ref": "OtherSchema.json"}` | This schema extends another schema in the same folder. The generated class extends the other generated class.                                        |
-| `javaExtends` | string                         | Manual Java superclass (used when the parent isn't itself a generated class).                                                                        |
-| `properties`  | object                         | Map of property name → property descriptor. The descriptor is the JSON-schema-flavoured shape used by `SchemaParserJava` / `SchemaParserTypeScript`. |
-| `description` | string                         | Optional doc comment emitted on the generated class.                                                                                                 |
-
-A property descriptor's most common keys:
-
-| Key                   | Meaning                                                                                      |
-|-----------------------|----------------------------------------------------------------------------------------------|
-| `type`                | `"string"`, `"integer"`, `"number"`, `"boolean"`, `"array"`, `"object"` (JSON-schema-style). |
-| `items`               | For arrays: the descriptor for the element type.                                             |
-| `$ref`                | Reference to another schema in the same folder (becomes the property's Java / TS type).      |
-| `default`             | Default value baked into the generated reader/writer pair.                                   |
-| `description`         | Doc comment on the generated getter / field.                                                 |
-| `minimum` / `maximum` | Validation hints (currently informational on the Java side).                                 |
-
-Look at any existing schema in `buildSrc/src/main/resources/schema/data/` for a worked
-example.
-
-## Rules
-
-1. **Never edit generated sources directly.** Files under
-   `src/main/java/org/mtr/core/generated/` and `website/src/app/entity/generated/` are
-   regenerated on every build and your changes will silently disappear. Edit the JSON schema
-   instead and re-run the relevant Gradle task.
-2. **Mirror schema renames in both languages.** Renaming a property in `schema/map/` will
-   change both the Java DTO consumed by the servlet and the TypeScript interface consumed by
-   the dashboard. Run `generateSchemaClasses` before testing.
-3. **Use `lower_snake_case` for property names.** Generated Java getters and TypeScript
-   fields convert this to `camelCase`; the wire format keeps `snake_case`.
-4. **Keep generated code out of imports lists.** When the schema's class name changes, every
-   hand-written file that imports the generated class needs updating. Re-run the build
-   after a rename to surface the affected files.
-5. **The schema is part of the public contract** between this jar and embedded hosts (the
-   Minecraft Transit Railway mod). Removing or changing a field is a breaking change — bump
-   the project version in `gradle.properties` (see [BUILD.md](BUILD.md)) and call it out in
-   release notes.
-
-## Top-level `schema/` folder
-
-There is **no** `schema/` folder at the repository root. The build references string paths
-like `schema/data` from `Generator.generateJava(...)`, but the generator resolves them
-against `buildSrc/src/main/resources/`. An older empty `schema/` shell at the project root
-existed historically and has been removed to avoid confusion.
+* Scalars support boolean, int, long, double, String and visible enums. Use a
+  literal or enum constant as an initializer. A fixed field with an initializer
+  drops out of the ordinary constructor and uses the legacy type fallback on
+  read. Mutable fields keep their initializer by default. Override missing-key
+  behavior on construction with `@ReadDefault("-1")` or an enum constant name.
+* Use FastUtil BooleanArrayList, IntArrayList, LongArrayList, DoubleArrayList
+  or ObjectArrayList of String or another generated model. Lists have a final
+  reference. A present array replaces contents in place.
+* For object properties, refer to the **business class** (e.g. Position).
+  `generateModelSymbols` parses the public ReaderBase constructors and enums
+  from main into a separate, uncompiled dataModel source directory. It never
+  compiles main to get its types. Reader-only constructors take priority.
+  A second Data or ResourceProvider parameter generates the legacy abstract
+  `<field>DataParameter()` or `<field>ResourceProviderParameter()` hook.
+  A mutable object still requires the nullable getDefaultX() hook.
+  Referencing a Spec directly is also supported for models with no business
+  symbols yet. That path binds contexts by unique type, without legacy hooks.
+* Extend a model to inherit its fields. Local fixed inputs precede local
+  contexts and inherited arguments. @JavaExtends and @JavaImplements take
+  qualified names, including a single level of concrete type arguments.
+  A business bridge must forward the inherited constructors and serialization
+  calls. Spec type parameters and records are outside the compatibility phase.
+* The random ID initializer is supported as `@Final long id = new java.util.Random().nextLong();`.
+  It runs only when creating a new object. @Range applies to scalar values or
+  numeric list elements and @Size to list length. Neither changes runtime checks.
+* Legacy models use the org.mtr.legacy root. Other Core modules use org.mtr.core.
+* `generateMapDtos` produces map DTOs. `generateSchemaClasses` publishes them to
+  `website/src/app/entity/generated`. Use @TsEditable for editable models,
+  @TsEnum({"A", "B"}) for explicit enum choices. MTR uses the same task types
+  with the shaded Core artifact, the org.mtr and org.mtr.legacy roots and the
+  resource DTO package. Publish Core and Build Tools together before MTR sync.

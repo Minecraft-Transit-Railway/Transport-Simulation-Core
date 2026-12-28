@@ -1,7 +1,6 @@
 plugins {
 	java
 	`maven-publish`
-	id("io.freefair.lombok") version "+"
 }
 
 group = "org.mtr"
@@ -13,8 +12,6 @@ repositories {
 
 dependencies {
 	implementation(gradleApi())
-	implementation("com.google.code.gson:gson:+")
-	implementation("it.unimi.dsi:fastutil:+")
 	implementation("commons-io:commons-io:+")
 	implementation("log4j:log4j:+")
 	implementation("org.jspecify:jspecify:+")

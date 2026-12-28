@@ -1,7 +1,6 @@
 import com.github.jengelman.gradle.plugins.shadow.transformers.Log4j2PluginsCacheFileTransformer
 import io.freefair.gradle.plugins.lombok.tasks.Delombok
 import org.apache.tools.ant.filters.ReplaceTokens
-import org.mtr.core.Generator
 import org.mtr.core.WebserverSetup
 import org.mtr.core.generator.javadsl.Generate
 import org.mtr.core.generator.javadsl.GenerateModelSymbols
@@ -91,6 +90,7 @@ val dataModel = sourceSets.create("dataModel") {
 dependencies {
 	add(dataModel.compileOnlyConfigurationName, files(Generate::class.java.protectionDomain.codeSource.location.toURI()))
 	add(dataModel.compileOnlyConfigurationName, "it.unimi.dsi:fastutil:+")
+	add(dataModel.compileOnlyConfigurationName, "org.jspecify:jspecify:+")
 }
 tasks.named<JavaCompile>(dataModel.compileJavaTaskName) {
 	enabled = false
@@ -112,56 +112,6 @@ val generateMapDtos = tasks.register<GenerateModels>("generateMapDtos") {
 	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/map/typescript"))
 }
 
-// Old names are scoped by schema folder. In particular, data.Position and oba.Position differ.
-// Generated classes keep the legacy XxxSchema suffix; handwritten classes are not renamed.
-val migratedSchemas = mapOf(
-	"data" to setOf(
-		"AreaBaseSchema", "ClientSchema", "DepotSchema", "HomeSchema", "InterchangeColorsForStationNameSchema",
-		"InterchangeRouteNamesForColorSchema", "LandmarkSchema", "LiftSchema", "LiftFloorSchema", "LiftInstructionSchema",
-		"NameColorDataBaseSchema", "PassengerSchema", "PassengerDirectionSchema", "PathDataSchema", "PlatformSchema",
-		"PositionSchema", "RailSchema", "RouteSchema", "RoutePlatformDataSchema", "SavedRailBaseSchema",
-		"SettingsSchema", "SidingSchema", "SignalModificationSchema", "SimplifiedRouteSchema", "SimplifiedRoutePlatformSchema",
-		"StationSchema", "StationExitSchema", "VehicleSchema", "VehicleCarSchema", "VehicleExtraDataSchema",
-		"VehicleRidingEntitySchema"
-	),
-	"operation" to setOf(
-		"ArrivalResponseSchema", "ArrivalsRequestSchema", "ArrivalsResponseSchema", "BlockRailsSchema", "CarDetailsSchema",
-		"DataRequestSchema", "DataResponseSchema", "DeleteDataRequestSchema", "DeleteDataResponseSchema", "DepotOperationByIdsSchema",
-		"DepotOperationByNameSchema", "DynamicDataResponseSchema", "ListDataResponseSchema", "NearbyAreasRequestSchema", "NearbyAreasResponseSchema",
-		"PlayerPresentResponseSchema", "PressLiftSchema", "PressLiftInstructionSchema", "RailsRequestSchema", "RailsResponseSchema",
-		"SetTimeSchema", "SignalBlockUpdateSchema", "UpdateDataRequestSchema", "UpdateDataResponseSchema", "UpdateVehicleRidingEntitiesSchema",
-		"VehicleUpdateSchema"
-	),
-	"integration" to setOf("ResponseSchema"),
-	"map" to setOf(
-		"ClientSchema", "ClientsSchema", "DeparturesSchema", "DeparturesByDeviationSchema", "DeparturesByRouteSchema",
-		"DirectionsConnectionSchema", "DirectionsRequestSchema", "DirectionsResponseSchema", "RouteSchema", "RouteStationSchema",
-		"StationSchema", "StationsAndRoutesSchema"
-	),
-	"oba" to setOf(
-		"AgencySchema", "AgencyWithCoverageSchema", "ArrivalAndDepartureSchema", "BlockSchema", "BlockConfigurationSchema",
-		"BlockStopTimeSchema", "BlockTripSchema", "CurrentTimeSchema", "FrequencySchema", "ListElementSchema", "NameSchema",
-		"PositionSchema", "ReferencesBaseSchema", "ReferencesSchema", "RegisterAlarmForArrivalAndDepartureAtStopSchema", "RouteSchema", "ScheduleSchema",
-		"ScheduleForRouteSchema", "ScheduleForStopSchema", "ScheduleStopTimeSchema", "ScheduledStopTimeSchema", "ShapeSchema",
-		"StopSchema", "StopCalendarDaySchema", "StopGroupSchema", "StopGroupingSchema", "StopRouteDirectionScheduleSchema",
-		"StopRouteScheduleSchema", "StopTimeSchema", "StopTripGroupingSchema", "StopWithArrivalsAndDeparturesSchema",
-		"StopWithDistanceSchema", "StopsForRouteSchema", "StopsWithArrivalsAndDeparturesSchema", "TimeSchema", "TripSchema",
-		"TripDetailsSchema", "TripStatusSchema", "TripWithStopTimesSchema", "VehicleStatusSchema"
-	),
-	"legacy" to setOf("RailNodeSchema", "RailNodeConnectionSchema", "SignalBlockSchema")
-)
-// The new generator emits the same XxxSchema names as the legacy output, so stale legacy files in
-// src/main/java (ignored by git and not removed by clean) must be deleted before compilation.
-val obsoleteSchemaSources = migratedSchemas.flatMap { (module, names) ->
-	val path = if (module == "legacy") "legacy/generated/data" else "core/generated/$module"
-	names.map { "src/main/java/org/mtr/$path/$it.java" }
-}
-val cleanObsoleteSchemaSources = tasks.register("cleanObsoleteSchemaSources") {
-	doLast {
-		obsoleteSchemaSources.forEach { file(it).delete() }
-	}
-}
-tasks.named("generateModels") { finalizedBy(cleanObsoleteSchemaSources) }
 sourceSets.main {
 	java.srcDir(generateModels)
 	java.exclude("org/mtr/core/generated/*Schema.java")
@@ -232,29 +182,12 @@ tasks {
 		}
 	}
 
-	val generateSchemaClassesTask = register("generateSchemaClasses") {
-		dependsOn(cleanObsoleteSchemaSources)
-		inputs.property("migratedSchemas", migratedSchemas)
-		inputs.files(generateMapDtos)
-		description = "Generate the schema classes"
-		inputs.dir("buildSrc/src/main/resources/schema")
-		outputs.dir("src/main/java/org/mtr/core/generated")
-		outputs.dir("src/main/java/org/mtr/legacy/generated")
-		outputs.dir("website/src/app/entity/generated")
-
-		doLast {
-			fun legacy(module: String, vararg imports: String) {
-				val path = if (module == "legacy") "legacy/generated/data" else "core/generated/$module"
-				Generator.generateJavaExcept(project, "schema/$module", path, migratedSchemas[module].orEmpty(), *imports)
-			}
-			legacy("data", "core.data", "core.simulation")
-			legacy("legacy", "core.data", "legacy.data")
-			legacy("integration", "core.data", "core.integration")
-			legacy("map", "core.map")
-			legacy("oba", "core.oba")
-			legacy("operation", "core.data", "core.operation")
-			Generator.mergeTypeScript(project, "schema/map", "website/src/app/entity/generated", generateMapDtos.get().outputDirectory.get().asFile)
-		}
+	val generateSchemaClassesTask = register<Sync>("generateSchemaClasses") {
+		description = "Generate Java schemas and publish map DTOs from dataModel"
+		dependsOn(generateModels)
+		from(generateMapDtos)
+		into("website/src/app/entity/generated")
+		preserve { exclude("*.ts") }
 	}
 
 	val setupWebserverTask = register("setupWebserver") {

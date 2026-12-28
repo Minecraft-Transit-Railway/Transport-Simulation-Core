@@ -87,8 +87,7 @@ code-American.
 
 ### 2.1 Indentation
 
-- **Tabs**, not spaces. Java, TypeScript, HTML, SCSS, JSON (including the schema files under
-  `buildSrc/src/main/resources/schema/`). One tab per nesting level.
+- **Tabs**, not spaces. Java, TypeScript, HTML, SCSS, JSON. One tab per nesting level.
 - Continuation lines inside chained calls / multi-argument calls (see §2.2) are also indented
   with tabs, one level beyond their parent.
 
@@ -313,9 +312,7 @@ classloader along.
 	- `@Getter` / `@Setter` / `@Value` / `@Builder` / `@Data` on POJOs and DTO-shaped
 	  classes where the boilerplate is otherwise pure noise. Records are still preferred for
 	  immutable value types in Java 21.
-	- The schema-generated classes under
-	  [`src/main/java/org/mtr/core/generated/`](../src/main/java/org/mtr/core/generated/) are
-	  Lombok-free by design — they're produced by the `Generator` task in `buildSrc/`.
+	- The Java data model generator emits Lombok-free schema classes.
 
 ### 3.7 JSpecify nullness
 
@@ -332,10 +329,7 @@ import org.jspecify.annotations.NullMarked;
 
 - Do not use `Optional` for fields or method parameters — `Optional` is for return values
   only (Java's official guidance). Use `@Nullable` instead.
-- The schema-generated classes under
-  [`src/main/java/org/mtr/core/generated/`](../src/main/java/org/mtr/core/generated/) and
-  the generated `package-info.java` files are also JSpecify-annotated; the `Generator`
-  task emits the correct imports automatically.
+- Generated schema classes declare JSpecify `@NullMarked` and mark nullable fields explicitly.
 - The frontend's TypeScript counterpart is `strictNullChecks: true` (already on by default
   in `website/tsconfig.json`).
 
@@ -372,14 +366,10 @@ in [`website/src/app/pipe/`](../website/src/app/pipe/) — `formatDatePipe.ts`,
 `formatTimePipe.ts` — instead of calling `Intl.NumberFormat` / `Intl.DateTimeFormat` from
 templates.
 
-### 3.11 Schema-driven code is generated, not hand-written
+### 3.11 Generated schema classes and DTOs
 
-Anything under `src/main/java/org/mtr/core/generated/` and
-`website/src/app/entity/generated/` is produced by the `Generator` task in `buildSrc/`. **Do
-not edit these files by hand** — they will be overwritten on the next build. Edit the
-authoring JSON schema under `buildSrc/src/main/resources/schema/<area>/` instead, then run
-`./gradlew generateSchemaClasses`. The schema mini-language
-and the regen workflow are documented in [`SCHEMA.md`](SCHEMA.md).
+Edit declarations in `src/dataModel/java`. Run `./gradlew generateSchemaClasses` to
+regenerate Java and TypeScript. See [SCHEMA.md](SCHEMA.md).
 
 ### 3.12 Style guides
 
@@ -415,7 +405,7 @@ nothing happen?" debugging tractable months later.
 - HTTP API reference: [`API.md`](API.md).
 - Build & development workflow: [`BUILD.md`](BUILD.md).
 - Running and CLI usage: [`RUNNING.md`](RUNNING.md).
-- JSON schema mini-language and code generation: [`SCHEMA.md`](SCHEMA.md).
+- Java data models and code generation: [`SCHEMA.md`](SCHEMA.md).
 - The user-facing project blurb stays in the top-level [`README.md`](../README.md). Do
   **not** add API references, build commands or package layouts there — they go in `docs/`.
 
