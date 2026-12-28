@@ -1,7 +1,10 @@
 import com.github.jengelman.gradle.plugins.shadow.transformers.Log4j2PluginsCacheFileTransformer
+import io.freefair.gradle.plugins.lombok.tasks.Delombok
 import org.apache.tools.ant.filters.ReplaceTokens
 import org.mtr.core.Generator
 import org.mtr.core.WebserverSetup
+import org.mtr.core.generator.javadsl.Generate
+import org.mtr.core.generator.javadsl.GenerateModels
 
 plugins {
 	java
@@ -73,6 +76,32 @@ publishing {
 	}
 }
 
+// Let the IDE and the generator resolve the same declarations without compiling them into main.
+val dataModel = sourceSets.create("dataModel")
+dependencies {
+	add(dataModel.compileOnlyConfigurationName, files(Generate::class.java.protectionDomain.codeSource.location.toURI()))
+	add(dataModel.compileOnlyConfigurationName, "it.unimi.dsi:fastutil:+")
+}
+tasks.named<JavaCompile>(dataModel.compileJavaTaskName) {
+	enabled = false
+}
+
+val generateModels = tasks.register<GenerateModels>("generateModels") {
+	modelSources.from(dataModel.java)
+	modelClasspath.from(dataModel.compileClasspath)
+	rootPackage.set("org.mtr.core")
+	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/main/java"))
+}
+
+val migratedDataSchemas = setOf("PositionSchema")
+sourceSets.main {
+	java.srcDir(generateModels)
+	// Old generated files may remain in src after clean.
+	java.exclude("org/mtr/core/generated/*Schema.java")
+	migratedDataSchemas.forEach { java.exclude("org/mtr/core/generated/data/$it.java") }
+}
+sourceSets.test { java.exclude("org/mtr/core/generated/SchemaTests.java") }
+
 tasks {
 	jar {
 		manifest { attributes("Main-Class" to "org.mtr.core.Main") }
@@ -110,6 +139,8 @@ tasks {
 	}
 
 	javadoc {
+		exclude("org/mtr/core/generated/*Schema.java")
+		migratedDataSchemas.forEach { exclude("org/mtr/core/generated/data/$it.java") }
 		// Suppress "missing" doclint only (generated classes don't need javadoc)
 		(options as StandardJavadocDocletOptions).addStringOption("Xdoclint:all,-missing", "-quiet")
 	}
@@ -137,6 +168,7 @@ tasks {
 	}
 
 	val generateSchemaClassesTask = register("generateSchemaClasses") {
+		inputs.property("migratedDataSchemas", migratedDataSchemas)
 		description = "Generate the schema classes"
 		inputs.dir("buildSrc/src/main/resources/schema")
 		outputs.dir("src/main/java/org/mtr/core/generated")
@@ -144,7 +176,7 @@ tasks {
 		outputs.dir("website/src/app/entity/generated")
 
 		doLast {
-			Generator.generateJava(project, "schema/data", "core/generated/data", "core.data", "core.simulation")
+			Generator.generateJavaExcept(project, "schema/data", "core/generated/data", migratedDataSchemas, "core.data", "core.simulation")
 			Generator.generateJava(project, "schema/legacy", "legacy/generated/data", "core.data", "legacy.data")
 			Generator.generateJava(project, "schema/integration", "core/generated/integration", "core.data", "core.integration")
 			Generator.generateJava(project, "schema/map", "core/generated/map", "core.map")
@@ -163,7 +195,21 @@ tasks {
 		}
 	}
 
-	withType<JavaCompile> {
+	// Delombok scans whole directories and otherwise picks up excluded, obsolete schemas.
+	val delombokSources = register<Sync>("prepareDelombokSources") {
+		dependsOn(generateVersionTask, generateSchemaClassesTask, setupWebserverTask)
+		from(sourceSets.main.get().java)
+		into(layout.buildDirectory.dir("tmp/delombokSources"))
+	}
+	// The Lombok plugin assigns its input in afterEvaluate.
+	project.afterEvaluate {
+		tasks.named<Delombok>("delombok") {
+			dependsOn(delombokSources)
+			input.setFrom(delombokSources)
+		}
+	}
+
+	withType<JavaCompile>().matching { it.name != dataModel.compileJavaTaskName }.configureEach {
 		options.compilerArgs.addAll(
 			listOf(
 				"-Xlint:all",

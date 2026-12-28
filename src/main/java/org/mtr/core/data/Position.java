@@ -1,7 +1,7 @@
 package org.mtr.core.data;
 
 import org.jspecify.annotations.Nullable;
-import org.mtr.core.generated.data.PositionSchema;
+import org.mtr.core.generated.data.PositionBase;
 import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Vector;
 
@@ -9,14 +9,14 @@ import org.mtr.core.tool.Vector;
  * Immutable {@code (x, y, z)} integer block position in a Minecraft world.
  *
  * <p>Used throughout the simulator as the canonical key for rails, platforms, station areas and
- * any other voxel-aligned reference. Backed by the schema-generated {@link PositionSchema} so
+ * any other voxel-aligned reference. Backed by the spec-generated {@link PositionBase} so
  * the same shape round-trips through JSON / MessagePack persistence.</p>
  *
  * <p>Equality / ordering / hashing are by {@code (x, y, z)}; {@link #compareTo(Position)} sorts
  * by {@code x}, then {@code y}, then {@code z} so positions can live in {@code AVLTreeMap}-keyed
  * structures with predictable iteration order.</p>
  */
-public class Position extends PositionSchema implements Comparable<Position> {
+public class Position extends PositionBase implements Comparable<Position> {
 
 	// Bit-packing constants for hashCode(). 12 bits of x, 8 bits of y, 12 bits of z fits a single
 	// 32-bit int — enough spread for typical Minecraft chunk-aligned positions while keeping the

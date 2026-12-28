@@ -56,6 +56,11 @@ public final class Generator {
 	 *                   wildcard imports are added to every generated class
 	 */
 	public static void generateJava(Project project, String inputPath, String outputPath, String... imports) {
+		generateJavaExcept(project, inputPath, outputPath, java.util.Set.of(), imports);
+	}
+
+	/** Keep migrated schemas available for references without emitting their old Java classes. */
+	public static void generateJavaExcept(Project project, String inputPath, String outputPath, java.util.Set<String> migrated, String... imports) {
 		final String outputPackage = outputPath.replace("/", ".");
 		final Object2ObjectAVLTreeMap<String, SchemaParserJava> schemaParsers = new Object2ObjectAVLTreeMap<>();
 
@@ -84,6 +89,9 @@ public final class Generator {
 		final Path projectPath = project.getProjectDir().toPath();
 
 		schemaParsers.forEach((schemaClassName, schemaParserJava) -> {
+			if (migrated.contains(schemaClassName)) {
+				return;
+			}
 			try {
 				FileUtils.write(projectPath.resolve("src/main/java/org/mtr").resolve(outputPath).resolve(schemaClassName + ".java").toFile(), schemaParserJava.generateSchemaClass(schemaParsers), StandardCharsets.UTF_8);
 			} catch (Exception e) {
