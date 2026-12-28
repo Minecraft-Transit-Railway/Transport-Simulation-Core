@@ -1,7 +1,7 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import org.mtr.core.generated.data.StationExitBase;
+import org.mtr.core.generated.data.StationExitSchema;
 import org.mtr.core.serializer.ReaderBase;
 
 /**
@@ -12,7 +12,7 @@ import org.mtr.core.serializer.ReaderBase;
  * destination strings ({@link #getDestinations()}); ordering is delegated to
  * {@link #compareTo(StationExit)} which sorts by the (typically alphanumeric) name.</p>
  */
-public final class StationExit extends StationExitBase implements Comparable<StationExit> {
+public final class StationExit extends StationExitSchema implements Comparable<StationExit> {
 
 	public StationExit() {
 		super();

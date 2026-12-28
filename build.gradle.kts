@@ -113,18 +113,58 @@ val generateMapDtos = tasks.register<GenerateModels>("generateMapDtos") {
 }
 
 // Old names are scoped by schema folder. In particular, data.Position and oba.Position differ.
+// Generated classes keep the legacy XxxSchema suffix; handwritten classes are not renamed.
 val migratedSchemas = mapOf(
-	"data" to setOf("PositionSchema", "StationExitSchema")
+	"data" to setOf(
+		"AreaBaseSchema", "ClientSchema", "DepotSchema", "HomeSchema", "InterchangeColorsForStationNameSchema",
+		"InterchangeRouteNamesForColorSchema", "LandmarkSchema", "LiftSchema", "LiftFloorSchema", "LiftInstructionSchema",
+		"NameColorDataBaseSchema", "PassengerSchema", "PassengerDirectionSchema", "PathDataSchema", "PlatformSchema",
+		"PositionSchema", "RailSchema", "RouteSchema", "RoutePlatformDataSchema", "SavedRailBaseSchema",
+		"SettingsSchema", "SidingSchema", "SignalModificationSchema", "SimplifiedRouteSchema", "SimplifiedRoutePlatformSchema",
+		"StationSchema", "StationExitSchema", "VehicleSchema", "VehicleCarSchema", "VehicleExtraDataSchema",
+		"VehicleRidingEntitySchema"
+	),
+	"operation" to setOf(
+		"ArrivalResponseSchema", "ArrivalsRequestSchema", "ArrivalsResponseSchema", "BlockRailsSchema", "CarDetailsSchema",
+		"DataRequestSchema", "DataResponseSchema", "DeleteDataRequestSchema", "DeleteDataResponseSchema", "DepotOperationByIdsSchema",
+		"DepotOperationByNameSchema", "DynamicDataResponseSchema", "ListDataResponseSchema", "NearbyAreasRequestSchema", "NearbyAreasResponseSchema",
+		"PlayerPresentResponseSchema", "PressLiftSchema", "PressLiftInstructionSchema", "RailsRequestSchema", "RailsResponseSchema",
+		"SetTimeSchema", "SignalBlockUpdateSchema", "UpdateDataRequestSchema", "UpdateDataResponseSchema", "UpdateVehicleRidingEntitiesSchema",
+		"VehicleUpdateSchema"
+	),
+	"integration" to setOf("ResponseSchema"),
+	"map" to setOf(
+		"ClientSchema", "ClientsSchema", "DeparturesSchema", "DeparturesByDeviationSchema", "DeparturesByRouteSchema",
+		"DirectionsConnectionSchema", "DirectionsRequestSchema", "DirectionsResponseSchema", "RouteSchema", "RouteStationSchema",
+		"StationSchema", "StationsAndRoutesSchema"
+	),
+	"oba" to setOf(
+		"AgencySchema", "AgencyWithCoverageSchema", "ArrivalAndDepartureSchema", "BlockSchema", "BlockConfigurationSchema",
+		"BlockStopTimeSchema", "BlockTripSchema", "CurrentTimeSchema", "FrequencySchema", "ListElementSchema", "NameSchema",
+		"PositionSchema", "ReferencesBaseSchema", "ReferencesSchema", "RegisterAlarmForArrivalAndDepartureAtStopSchema", "RouteSchema", "ScheduleSchema",
+		"ScheduleForRouteSchema", "ScheduleForStopSchema", "ScheduleStopTimeSchema", "ScheduledStopTimeSchema", "ShapeSchema",
+		"StopSchema", "StopCalendarDaySchema", "StopGroupSchema", "StopGroupingSchema", "StopRouteDirectionScheduleSchema",
+		"StopRouteScheduleSchema", "StopTimeSchema", "StopTripGroupingSchema", "StopWithArrivalsAndDeparturesSchema",
+		"StopWithDistanceSchema", "StopsForRouteSchema", "StopsWithArrivalsAndDeparturesSchema", "TimeSchema", "TripSchema",
+		"TripDetailsSchema", "TripStatusSchema", "TripWithStopTimesSchema", "VehicleStatusSchema"
+	),
+	"legacy" to setOf("RailNodeSchema", "RailNodeConnectionSchema", "SignalBlockSchema")
 )
+// The new generator emits the same XxxSchema names as the legacy output, so stale legacy files in
+// src/main/java (ignored by git and not removed by clean) must be deleted before compilation.
 val obsoleteSchemaSources = migratedSchemas.flatMap { (module, names) ->
 	val path = if (module == "legacy") "legacy/generated/data" else "core/generated/$module"
-	names.map { "org/mtr/$path/$it.java" }
+	names.map { "src/main/java/org/mtr/$path/$it.java" }
 }
+val cleanObsoleteSchemaSources = tasks.register("cleanObsoleteSchemaSources") {
+	doLast {
+		obsoleteSchemaSources.forEach { file(it).delete() }
+	}
+}
+tasks.named("generateModels") { finalizedBy(cleanObsoleteSchemaSources) }
 sourceSets.main {
 	java.srcDir(generateModels)
-	// Old generated files may remain in src after clean.
 	java.exclude("org/mtr/core/generated/*Schema.java")
-	java.exclude(obsoleteSchemaSources)
 }
 sourceSets.test { java.exclude("org/mtr/core/generated/SchemaTests.java") }
 
@@ -166,7 +206,6 @@ tasks {
 
 	javadoc {
 		exclude("org/mtr/core/generated/*Schema.java")
-		exclude(obsoleteSchemaSources)
 		// Suppress "missing" doclint only (generated classes don't need javadoc)
 		(options as StandardJavadocDocletOptions).addStringOption("Xdoclint:all,-missing", "-quiet")
 	}
@@ -194,6 +233,7 @@ tasks {
 	}
 
 	val generateSchemaClassesTask = register("generateSchemaClasses") {
+		dependsOn(cleanObsoleteSchemaSources)
 		inputs.property("migratedSchemas", migratedSchemas)
 		inputs.files(generateMapDtos)
 		description = "Generate the schema classes"

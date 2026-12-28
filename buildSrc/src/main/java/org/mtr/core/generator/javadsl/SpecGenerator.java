@@ -75,7 +75,7 @@ public final class SpecGenerator {
 
 	record Model(String businessPackage, String packageName, String name, Model parent, String superclass, List<String> interfaces, List<Field> fields, boolean editable) {
 		String simpleName() {
-			return name.substring(0, name.length() - "Base".length());
+			return name.substring(0, name.length() - "Schema".length());
 		}
 
 		List<Field> parameters(boolean reader) {
@@ -223,7 +223,7 @@ public final class SpecGenerator {
 		if (fields.isEmpty() && parent == null) {
 			throw error(trees, type, "No instance fields");
 		}
-		final Model model = new Model(packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Base", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
+		final Model model = new Model(packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Schema", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
 		models.put(type, model);
 		return model;
 	}
