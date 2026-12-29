@@ -11,5 +11,5 @@ import java.lang.annotation.Target;
 public @interface GenerateJsonCodec {
 	Direction value() default Direction.BOTH;
 
-	enum Direction { READ, WRITE, BOTH }
+	enum Direction { LOAD, DUMP, BOTH }
 }

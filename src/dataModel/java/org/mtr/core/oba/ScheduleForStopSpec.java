@@ -7,7 +7,7 @@ import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 import org.mtr.core.generator.javadsl.Range;
 
 @Generate
-@GenerateJsonCodec(GenerateJsonCodec.Direction.WRITE)
+@GenerateJsonCodec(GenerateJsonCodec.Direction.DUMP)
 public class ScheduleForStopSpec {
 
 	@Final @Range(min = 0) long date;

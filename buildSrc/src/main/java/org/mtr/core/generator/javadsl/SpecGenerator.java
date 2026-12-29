@@ -285,7 +285,7 @@ public final class SpecGenerator {
 	private Field parseField(Element member) {
 		final String name = member.getSimpleName().toString();
 		final SerializedName alias = member.getAnnotation(SerializedName.class);
-		final ReadDefault readDefault = member.getAnnotation(ReadDefault.class);
+		final LoadDefault loadDefault = member.getAnnotation(LoadDefault.class);
 		final Range range = member.getAnnotation(Range.class);
 		final Size size = member.getAnnotation(Size.class);
 		final TsEnum options = member.getAnnotation(TsEnum.class);
@@ -318,7 +318,7 @@ public final class SpecGenerator {
 		String initial = null;
 		String fallback = type.defaultValue;
 		if (type.list() || type.reference != null) {
-			if (readDefault != null || initializer != null && !(type.list() && initializer instanceof NewClassTree creation
+			if (loadDefault != null || initializer != null && !(type.list() && initializer instanceof NewClassTree creation
 					&& creation.getArguments().isEmpty() && creation.getClassBody() == null
 					&& trees.getTypeMirror(new TreePath(trees.getPath(member), initializer)).toString().equals(member.asType().toString()))) {
 				throw error(trees, member, "Only empty list construction is supported for collection and model fields");
@@ -330,8 +330,8 @@ public final class SpecGenerator {
 					throw error(trees, member, "@TsEnum excludes the initializer");
 				}
 			}
-			if (readDefault != null) {
-				fallback = ModelTypes.readDefault(member, readDefault.value(), type, trees, elements);
+			if (loadDefault != null) {
+				fallback = ModelTypes.readDefault(member, loadDefault.value(), type, trees, elements);
 			} else if (!fixed && initial != null) {
 				fallback = initial;
 			}

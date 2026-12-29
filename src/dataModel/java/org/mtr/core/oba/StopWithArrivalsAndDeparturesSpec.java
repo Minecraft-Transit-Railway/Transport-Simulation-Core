@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 
 @Generate
-@GenerateJsonCodec(GenerateJsonCodec.Direction.WRITE)
+@GenerateJsonCodec(GenerateJsonCodec.Direction.DUMP)
 public class StopWithArrivalsAndDeparturesSpec {
 
 	@Final String stopId;

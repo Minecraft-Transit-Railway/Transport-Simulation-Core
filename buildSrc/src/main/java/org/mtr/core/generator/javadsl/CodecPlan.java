@@ -81,7 +81,7 @@ final class CodecPlan {
 		for (final Model model : layouts.keySet()) {
 			if (model.savedTarget() != null) family(model, Format.ALL_SAVED, true, true);
 			final var json = model.source().getAnnotation(GenerateJsonCodec.class);
-			if (json != null) family(model, Format.JSON, json.value() != GenerateJsonCodec.Direction.WRITE, json.value() != GenerateJsonCodec.Direction.READ);
+			if (json != null) family(model, Format.JSON, json.value() != GenerateJsonCodec.Direction.DUMP, json.value() != GenerateJsonCodec.Direction.LOAD);
 		}
 		// Complete both representations of every disk value. In particular, the vehicles
 		// hook writes live Vehicles, but the stored array is read into Vehicle.Fields.
@@ -213,7 +213,7 @@ final class CodecPlan {
 		}
 		if (format == Format.JSON) {
 			final var json = model.source().getAnnotation(GenerateJsonCodec.class);
-			if (json != null && json.value() == (method.read ? GenerateJsonCodec.Direction.WRITE : GenerateJsonCodec.Direction.READ)) {
+			if (json != null && json.value() == (method.read ? GenerateJsonCodec.Direction.DUMP : GenerateJsonCodec.Direction.LOAD)) {
 				throw index.error(origin, prefix + "JSON direction excluded by " + model.businessName());
 			}
 		}
@@ -228,7 +228,7 @@ final class CodecPlan {
 		}
 		if (method.read && format != Format.NETWORK) {
 			for (final Field f : layout.fields) {
-				if (f.policy() == null && f.fixed() && !f.type().list() && f.initial() == null && f.source().getAnnotation(ReadDefault.class) == null) {
+				if (f.policy() == null && f.fixed() && !f.type().list() && f.initial() == null && f.source().getAnnotation(LoadDefault.class) == null) {
 					throw index.error(f.source(), prefix + "No source for omitted final field " + f.name());
 				}
 			}

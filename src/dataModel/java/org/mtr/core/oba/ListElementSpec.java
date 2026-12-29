@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 import org.mtr.core.generator.javadsl.JavaExtends;
 
 @Generate
-@GenerateJsonCodec(GenerateJsonCodec.Direction.WRITE)
+@GenerateJsonCodec(GenerateJsonCodec.Direction.DUMP)
 @JavaExtends("org.mtr.core.oba.ReferencesBase")
 public class ListElementSpec extends ReferencesBaseSpec {
 

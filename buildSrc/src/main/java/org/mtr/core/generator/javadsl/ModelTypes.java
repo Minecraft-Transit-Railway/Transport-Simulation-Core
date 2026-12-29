@@ -113,6 +113,6 @@ final class ModelTypes {
 				// Report the model location below.
 			}
 		}
-		throw error(trees, member, "Invalid @ReadDefault for " + type.javaType());
+		throw error(trees, member, "Invalid @LoadDefault for " + type.javaType());
 	}
 }

@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 import org.mtr.core.generator.javadsl.JavaClass;
 
 @Generate
-@GenerateJsonCodec(GenerateJsonCodec.Direction.WRITE)
+@GenerateJsonCodec(GenerateJsonCodec.Direction.DUMP)
 @JavaClass(StationAndRoutes.class)
 public class StationsAndRoutesSpec {
 

@@ -8,7 +8,7 @@ import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 import org.mtr.core.generator.javadsl.Range;
 
 @Generate
-@GenerateJsonCodec(GenerateJsonCodec.Direction.READ)
+@GenerateJsonCodec(GenerateJsonCodec.Direction.LOAD)
 public class ArrivalsRequestSpec {
 
 	LongArrayList platformIds;

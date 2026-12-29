@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 import org.mtr.core.generator.javadsl.ManualDecodeConstruction;
 
 @Generate
-@GenerateJsonCodec(GenerateJsonCodec.Direction.READ)
+@GenerateJsonCodec(GenerateJsonCodec.Direction.LOAD)
 @ManualDecodeConstruction
 public class DirectionsRequestSpec {
 
