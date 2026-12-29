@@ -103,13 +103,13 @@ fun GenerateModels.configureCoreModels() {
 	modelClasspath.from(dataModel.compileClasspath)
 	rootPackage.set("org.mtr.core")
 	additionalRootPackages.add("org.mtr.legacy")
+	c2sEntries.add("org.mtr.core.operation.UpdateDataRequest")
+	s2cEntries.addAll(listOf("DataResponse", "ListDataResponse", "UpdateDataResponse", "NearbyAreasResponse", "DynamicDataResponse")
+		.map { "org.mtr.core.operation.$it" })
 }
 tasks.register<GenerateModels>("planModels") {
 	configureCoreModels()
 	planOnly.set(true)
-	c2sEntries.add("org.mtr.core.operation.UpdateDataRequest")
-	s2cEntries.addAll(listOf("DataResponse", "ListDataResponse", "UpdateDataResponse", "NearbyAreasResponse", "DynamicDataResponse")
-		.map { "org.mtr.core.operation.$it" })
 	outputDirectory.set(layout.buildDirectory.dir("reports/dataModel"))
 }
 

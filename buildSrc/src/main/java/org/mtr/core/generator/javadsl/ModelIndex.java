@@ -71,6 +71,12 @@ final class ModelIndex {
 		return references.get(field);
 	}
 
+	String javaType(Field field) {
+		final var child = reference(field);
+		if (child == null) return field.type().javaType();
+		return field.type().list() ? field.type().container().replace("<>", "<" + child.javaType() + ">") : child.javaType();
+	}
+
 	private void validate(Model model) {
 		final var source = model.source();
 		if (model.savedTarget() != null && models.containsKey(model.savedTarget()) && !model.savedTarget().equals(model.businessName())) {
@@ -107,8 +113,8 @@ final class ModelIndex {
 			if (field.id() && (field.policy() != SavePolicy.TRACKED || field.custom() || field.type().list() || field.type().reference() != null)) {
 				throw error(member, "Expected a saved scalar @Id");
 			}
-			if (field.custom() && (field.initial() != null || member.getAnnotation(Final.class) != null)) {
-				throw error(member, "Virtual @CustomEncode has no member to initialize or mark final");
+			if (field.custom() && (field.policy() == null || field.initial() != null || member.getAnnotation(Final.class) != null)) {
+				throw error(member, "@CustomEncode requires a saved field without initializer or @Final");
 			}
 			if (field.type().reference() == null) {
 				if (field.useFields()) throw error(member, "@UseFields requires a model");
@@ -127,7 +133,7 @@ final class ModelIndex {
 
 	private void validateRecord(Model model) {
 		if (model.savedTarget() != null) throw error(model.source(), "Record markers do not provide root Fields for @SavedEntity");
-		if (model.parent() != null || model.request() || model.manual() || model.superclass() != null
+		if (!model.interfaces().isEmpty() || model.parent() != null || model.request() || model.manual() || model.superclass() != null
 				|| model.abstractModel() || !model.parameters(true).isEmpty() || model.fields().stream().anyMatch(f -> f.custom() || f.useFields())) {
 			throw error(model.source(), "Record marker cannot use class inheritance, contexts, projections or manual construction");
 		}

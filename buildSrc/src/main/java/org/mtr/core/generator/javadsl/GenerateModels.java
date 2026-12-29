@@ -12,6 +12,7 @@ import javax.inject.Inject;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Map;
 
 /** Generate only after all declarations validate, then remove obsolete outputs. */
 public abstract class GenerateModels extends DefaultTask {
@@ -42,7 +43,11 @@ public abstract class GenerateModels extends DefaultTask {
 	@Input
 	public abstract ListProperty<String> getS2cEntries();
 
+	@Input
+	public abstract Property<Boolean> getRelocatedLibraries();
+
 	public GenerateModels() {
+		getRelocatedLibraries().convention(false);
 		getPlanOnly().convention(false);
 		getC2sEntries().convention(java.util.List.of());
 		getS2cEntries().convention(java.util.List.of());
@@ -60,9 +65,14 @@ public abstract class GenerateModels extends DefaultTask {
 		roots.add(getRootPackage().get());
 		final var inputs = getModelSources().getFiles().stream().map(File::toPath).sorted().toList();
 		final var classpath = getModelClasspath().getFiles().stream().map(File::toPath).toList();
-		final var sources = getPlanOnly().get()
-				? SpecGenerator.plan(inputs, classpath, roots, getC2sEntries().get(), getS2cEntries().get())
-				: SpecGenerator.generate(inputs, classpath, roots, getTypeScriptPackage().getOrNull());
+		final Map<String, String> sources;
+		if (getPlanOnly().get()) {
+			sources = SpecGenerator.plan(inputs, classpath, roots, getC2sEntries().get(), getS2cEntries().get());
+		} else if (getTypeScriptPackage().isPresent()) {
+			sources = SpecGenerator.generate(inputs, classpath, roots, getTypeScriptPackage().get());
+		} else {
+			sources = SpecGenerator.generateJava(inputs, classpath, roots, getC2sEntries().get(), getS2cEntries().get(), getRelocatedLibraries().get());
+		}
 		final var staging = getTemporaryDir().toPath().resolve("sources");
 		getFiles().delete(spec -> spec.delete(staging));
 		Files.createDirectories(staging);

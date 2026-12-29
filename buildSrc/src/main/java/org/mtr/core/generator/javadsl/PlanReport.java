@@ -26,8 +26,7 @@ final class PlanReport {
 			for (final Field field : layout.fields()) {
 				final Reference child = plan.index.reference(field);
 				final var type = field.type();
-				final String java = child == null ? type.javaType() : type.list()
-						? type.container().replace("<>", "<" + child.javaType() + ">") : child.javaType();
+				final String java = plan.index.javaType(field);
 				out.append("  ").append(field.source().getEnclosingElement()).append('.').append(field.name())
 						.append(" -> ").append(field.key()).append(" : ").append(java);
 				if (field.id()) out.append(" id");
@@ -41,7 +40,7 @@ final class PlanReport {
 				if (type.enumeration() != null) out.append(" enum=").append(type.enumNames());
 				out.append('\n');
 			}
-			if (plan.methods.keySet().stream().anyMatch(m -> m.target().model() == model && !m.format().network())) {
+			if (plan.methods.keySet().stream().anyMatch(m -> m.target().model() == model && m.format() != CodecPlan.Format.NETWORK)) {
 				line(out, "AllSaved", layout.saved());
 			}
 			if (model.request()) {
@@ -52,18 +51,14 @@ final class PlanReport {
 			if (root != null) {
 				out.append("decodeSavedEntity -> ").append(root.target()).append(" rowKey=").append(root.key())
 						.append(" contexts=").append(root.contexts()).append('\n');
-				layout.columns().forEach((policy, columns) -> line(out, switch (policy) {
-					case TRACKED -> "encodeTracked";
-					case TRACKED_DEFERRED -> "encodeTrackedDeferred";
-					case ALWAYS_DEFERRED -> "encodeAlwaysDeferred";
-					case ALWAYS -> "encodeAlways";
-				}, columns));
+				layout.columns().forEach((policy, columns) -> line(out, "encode" + policy.suffix(), columns));
 			}
 			plan.methods.forEach((method, body) -> {
 				if (method.target().model() != model) return;
 				out.append(method.target().representation()).append('.').append(method.name());
 				if (method.read()) out.append(" -> ").append(method.target().javaType()).append(" contexts=").append(body.contexts);
 				out.append(" slots=").append(names(body.fields));
+				if (method.format() == CodecPlan.Format.NETWORK) out.append(" directions=").append(plan.networkDirections.get(method.target()));
 				if (!body.hooks.isEmpty()) out.append(" hooks=").append(names(body.hooks));
 				out.append('\n');
 			});

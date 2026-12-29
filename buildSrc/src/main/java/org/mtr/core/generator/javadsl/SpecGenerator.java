@@ -26,17 +26,23 @@ public final class SpecGenerator {
 
 	/** A non-null DTO package selects TypeScript instead of Java. */
 	public static Map<String, String> generate(List<Path> sources, List<Path> classpath, List<String> rootsByPackage, String dtoPackage) throws IOException {
-		return process(sources, classpath, rootsByPackage, dtoPackage, null);
+		return process(sources, classpath, rootsByPackage, dtoPackage, new CodecPlan.Entrances(List.of(), List.of()), false, false);
+	}
+
+	/** Emit the exact same model plan as the inventory task. */
+	public static Map<String, String> generateJava(List<Path> sources, List<Path> classpath, List<String> roots,
+			List<String> c2s, List<String> s2c, boolean relocatedLibraries) throws IOException {
+		return process(sources, classpath, roots, null, new CodecPlan.Entrances(c2s, s2c), false, relocatedLibraries);
 	}
 
 	/** Analyze without emitting Java or requiring a compiled business module. */
 	public static Map<String, String> plan(List<Path> sources, List<Path> classpath, List<String> roots,
 			List<String> c2s, List<String> s2c) throws IOException {
-		return process(sources, classpath, roots, null, new CodecPlan.Entrances(c2s, s2c));
+		return process(sources, classpath, roots, null, new CodecPlan.Entrances(c2s, s2c), true, false);
 	}
 
 	private static Map<String, String> process(List<Path> sources, List<Path> classpath, List<String> rootsByPackage,
-			String dtoPackage, CodecPlan.Entrances entrances) throws IOException {
+			String dtoPackage, CodecPlan.Entrances entrances, boolean planOnly, boolean relocatedLibraries) throws IOException {
 		if (sources.isEmpty()) {
 			return Map.of();
 		}
@@ -60,13 +66,13 @@ public final class SpecGenerator {
 				}
 			}
 			final var index = new ModelIndex(parser.trees, parser.elements, parser.models.values());
-			if (entrances != null) return new CodecPlan(index, entrances).reports();
+			if (dtoPackage == null) {
+				final var plan = new CodecPlan(index, entrances);
+				return planOnly ? plan.reports() : JavaModelWriter.render(plan, parser.elements, relocatedLibraries);
+			}
 			final Map<String, String> outputs = new TreeMap<>();
 			for (final Model model : parser.models.values()) {
-				if (dtoPackage == null) {
-					final String path = model.packageName.replace('.', '/') + "/" + model.name + ".java";
-					outputs.put(path, LegacyJavaWriter.render(model, parser.elements, index));
-				} else if (model.businessPackage.equals(dtoPackage)) {
+				if (model.businessPackage.equals(dtoPackage)) {
 					outputs.put(TypeScriptWriter.fileName(model.simpleName()) + ".ts", TypeScriptWriter.render(model));
 				}
 			}
@@ -120,17 +126,13 @@ public final class SpecGenerator {
 		List<Field> parameters(boolean reader) {
 			final List<Field> result = new ArrayList<>();
 			if (!reader) {
-				fields.stream().filter(f -> f.fixed && !f.context && !f.type.list() && f.initial == null).forEach(result::add);
+				fields.stream().filter(f -> f.fixed && !f.context && !f.custom() && !f.type.list() && f.initial == null).forEach(result::add);
 			}
 			fields.stream().filter(Field::context).forEach(result::add);
 			if (parent != null) {
 				result.addAll(parent.parameters(reader));
 			}
 			return result;
-		}
-
-		List<Field> matchingContexts(Field required) {
-			return parameters(true).stream().filter(f -> f.type.javaType.equals(required.type.javaType)).toList();
 		}
 	}
 
@@ -237,7 +239,7 @@ public final class SpecGenerator {
 			}
 
 			final Field field = parseField(member);
-			if (!names.add(field.capitalized()) || field.name.equals("readerBase")) {
+			if (!names.add(field.capitalized()) || field.name.equals("$fields")) {
 				throw error(trees, member, "Reserved or shadowed field name");
 			}
 			if (!field.context && (field.key.isEmpty() || !keys.add(field.key))) {
