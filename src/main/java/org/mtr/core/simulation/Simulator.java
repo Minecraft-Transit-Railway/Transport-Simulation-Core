@@ -1,6 +1,7 @@
 package org.mtr.core.simulation;
 
 import it.unimi.dsi.fastutil.ints.IntIntImmutablePair;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.*;
 import lombok.Getter;
@@ -30,11 +31,40 @@ import java.util.function.Consumer;
  * {@link #run(Runnable)} so it executes on the simulator's own thread.</p>
  *
  * <p>Persistence is delegated to {@link FileLoader} — one per top-level entity type. Saves are
- * incremental (only changed buckets are rewritten) unless {@code useReducedHash} is {@code false}
- * during the final shutdown save.</p>
+ * incremental. Shutdown also considers deferred changes.</p>
  */
 @Log4j2
 public class Simulator extends Data implements Utilities {
+
+	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
+	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
+	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();
+	public final ObjectArraySet<Landmark> landmarks = new ObjectArraySet<>();
+
+	public final Long2ObjectOpenHashMap<Siding> sidingIdMap = new Long2ObjectOpenHashMap<>();
+	public final Long2ObjectOpenHashMap<Depot> depotIdMap = new Long2ObjectOpenHashMap<>();
+	public final Long2ObjectOpenHashMap<Home> homeIdMap = new Long2ObjectOpenHashMap<>();
+	public final Long2ObjectOpenHashMap<Landmark> landmarkIdMap = new Long2ObjectOpenHashMap<>();
+
+	@Override
+	protected void syncLocalData() {
+		sidings.removeIf(SavedRailBase::isInvalidSavedRail);
+		mapIds(sidingIdMap, sidings);
+		mapIds(depotIdMap, depots);
+		mapIds(homeIdMap, homes);
+		mapIds(landmarkIdMap, landmarks);
+		depots.forEach(depot -> depot.savedRails.clear());
+		sidings.forEach(siding -> {
+			final Depot depot = bindSiding(siding, depots);
+			if (depot != null) {
+				depot.savedRails.add(siding);
+			}
+		});
+		depots.forEach(depot -> {
+			depot.writeRouteCache(routeIdMap);
+			depot.writePathCache();
+		});
+	}
 
 	private long lastMillis;
 	private boolean autoSave = false;
@@ -83,8 +113,8 @@ public class Simulator extends Data implements Utilities {
 	private final MessageQueue<Runnable> queuedRuns = new MessageQueue<>();
 	private final ObjectImmutableList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> vehiclePositions;
 	private final Object2LongOpenHashMap<UUID> ridingVehicleIds = new Object2LongOpenHashMap<>();
-	private final MessageQueue<QueueObject> messageQueueC2S = new MessageQueue<>();
-	private final MessageQueue<QueueObject> messageQueueS2C = new MessageQueue<>();
+	private final MessageQueue<QueueObject<SerializedDataBase>> messageQueueC2S = new MessageQueue<>();
+	private final MessageQueue<QueueObject<?>> messageQueueS2C = new MessageQueue<>();
 	private final LongOpenHashSet jammedRouteIds = new LongOpenHashSet();
 	private final LongOpenHashSet previouslyJammedRouteIds = new LongOpenHashSet();
 
@@ -120,15 +150,15 @@ public class Simulator extends Data implements Utilities {
 		final ObjectLongImmutablePair<FileLoaderHolder> fileLoaderHolderAndDuration = Utilities.measureDuration(() -> {
 			LegacyRailLoader.load(savePath, rails, threadedFileLoading);
 			return new FileLoaderHolder(
-				new FileLoader<>(stations, messagePackHelper -> new Station(messagePackHelper, this), savePath, "stations", threadedFileLoading),
-				new FileLoader<>(platforms, messagePackHelper -> new Platform(messagePackHelper, this), savePath, "platforms", threadedFileLoading),
-				new FileLoader<>(sidings, messagePackHelper -> new Siding(messagePackHelper, this), savePath, "sidings", threadedFileLoading),
-				new FileLoader<>(routes, messagePackHelper -> new Route(messagePackHelper, this), savePath, "routes", threadedFileLoading),
-				new FileLoader<>(depots, messagePackHelper -> new Depot(messagePackHelper, this), savePath, "depots", threadedFileLoading),
-				new FileLoader<>(lifts, messagePackHelper -> new Lift(messagePackHelper, this), savePath, "lifts", threadedFileLoading),
-				new FileLoader<>(rails, Rail::new, savePath, "rails", threadedFileLoading),
-				new FileLoader<>(homes, messagePackHelper -> new Home(messagePackHelper, this), savePath, "homes", threadedFileLoading),
-				new FileLoader<>(landmarks, messagePackHelper -> new Landmark(messagePackHelper, this), savePath, "landmarks", threadedFileLoading)
+				new FileLoader<>(stations, savePath, "stations", threadedFileLoading, in -> Station.decodeAllSaved(in, this), Station::encodeAllSaved, Station::encodeTracked),
+				new FileLoader<>(platforms, savePath, "platforms", threadedFileLoading, in -> Platform.decodeAllSaved(in, this), Platform::encodeAllSaved, Platform::encodeTracked),
+				new FileLoader<>(sidings, savePath, "sidings", threadedFileLoading, in -> Siding.decodeAllSaved(in, this), Siding::encodeAllSaved, Siding::encodeTracked, Siding::encodeTrackedDeferred, FileLoader.Frequency.ALWAYS_DEFERRED),
+				new FileLoader<>(routes, savePath, "routes", threadedFileLoading, in -> Route.decodeAllSaved(in, this), Route::encodeAllSaved, Route::encodeTracked),
+				new FileLoader<>(depots, savePath, "depots", threadedFileLoading, in -> Depot.decodeAllSaved(in, this), Depot::encodeAllSaved, Depot::encodeTracked, Depot::encodeTrackedDeferred, FileLoader.Frequency.ON_CHANGE),
+				new FileLoader<>(lifts, savePath, "lifts", threadedFileLoading, in -> Lift.decodeAllSaved(in, this), Lift::encodeAllSaved, Lift::encodeTracked),
+				new FileLoader<>(rails, savePath, "rails", threadedFileLoading, Rail::decodeAllSaved, Rail::encodeAllSaved, Rail::encodeTracked),
+				new FileLoader<>(homes, savePath, "homes", threadedFileLoading, in -> Home.decodeAllSaved(in, this), Home::encodeAllSaved, Home::encodeTracked),
+				new FileLoader<>(landmarks, savePath, "landmarks", threadedFileLoading, in -> new Landmark(Landmark.Fields.decodeAllSaved(in), this), Landmark::encodeAllSaved, Landmark::encodeTracked)
 			);
 		});
 		fileLoaderStations = fileLoaderHolderAndDuration.left().fileLoaderStations;
@@ -156,11 +186,11 @@ public class Simulator extends Data implements Utilities {
 		}
 		vehiclePositions = new ObjectImmutableList<>(tempVehiclePositions);
 		sidings.forEach(siding -> siding.initVehiclePositions(vehiclePositions.get(siding.getTransportModeOrdinal()).get(1)));
-		homes.forEach(home -> home.iteratePassengers(passenger -> passenger.writeVehicleCache(this)));
+		homes.forEach(Home::writeVehicleCache);
 
 		// Load settings
 		final ObjectArraySet<Settings> settings = new ObjectArraySet<>();
-		fileLoaderSettings = new FileLoader<>(settings, Settings::new, savePath, "settings", threadedFileLoading);
+		fileLoaderSettings = new FileLoader<>(settings, savePath, "settings", threadedFileLoading, Settings::decodeAllSaved, Settings::encodeAllSaved, Settings::encodeTracked);
 		writeSettings = newSettings -> {
 			settings.clear();
 			settings.add(newSettings);
@@ -181,7 +211,7 @@ public class Simulator extends Data implements Utilities {
 			if (totalDifference > MILLIS_PER_HOUR) {
 				// Replaying an hour synchronously can permanently trap an overloaded simulation worker.
 				setCurrentMillis(System.currentTimeMillis() - (long) MAX_CATCH_UP_TICKS * MILLIS_PER_SECOND);
-				sidings.forEach(Siding::clearVehicles);
+				sidings.forEach(Siding::clearActiveVehicles);
 			}
 			final ObjectLongImmutablePair<Integer> ticksAndDuration = Utilities.measureDuration(this::tickUntilCaughtUp);
 			log.info(
@@ -197,14 +227,14 @@ public class Simulator extends Data implements Utilities {
 	}
 
 	/**
-	 * Schedule a full save on the next tick. Returns immediately.
+	 * Schedule an automatic save on the next tick. Returns immediately.
 	 */
 	public void save() {
 		autoSave = true;
 	}
 
 	/**
-	 * Stop ticking and perform a final, non-incremental save.
+	 * Include deferred changes in the final save.
 	 */
 	public void stop() {
 		save(false);
@@ -364,7 +394,7 @@ public class Simulator extends Data implements Utilities {
 	/**
 	 * Enqueue a client-to-server message; processed during the next tick.
 	 */
-	public void sendMessageC2S(QueueObject queueObject) {
+	public void sendMessageC2S(QueueObject<SerializedDataBase> queueObject) {
 		messageQueueC2S.put(queueObject);
 	}
 
@@ -373,14 +403,14 @@ public class Simulator extends Data implements Utilities {
 	 * invoked on the simulator thread when the matching response payload of type
 	 * {@code responseDataClass} arrives back from the client.
 	 */
-	public <T extends SerializedDataBase> void sendMessageS2C(String key, SerializedDataBase data, @Nullable Consumer<T> consumer, @Nullable Class<T> responseDataClass) {
-		messageQueueS2C.put(new QueueObject(key, data, consumer == null ? null : responseData -> run(() -> consumer.accept(responseData)), responseDataClass));
+	public <T> void sendMessageS2C(String key, Object data, @Nullable Consumer<T> consumer, @Nullable Class<T> responseDataClass) {
+		messageQueueS2C.put(new QueueObject<>(key, data, consumer == null ? null : responseData -> run(() -> consumer.accept(responseData)), responseDataClass));
 	}
 
 	/**
 	 * Drain all pending S2C messages and feed each into {@code callback}.
 	 */
-	public void processMessagesS2C(Consumer<QueueObject> callback) {
+	public void processMessagesS2C(Consumer<QueueObject<?>> callback) {
 		messageQueueS2C.process(callback);
 	}
 
@@ -532,35 +562,35 @@ public class Simulator extends Data implements Utilities {
 		}
 	}
 
-	private void save(boolean useReducedHash) {
+	private void save(boolean autoSave) {
 		// Save all data
 		final ObjectLongImmutablePair<Boolean> changedAndDuration = Utilities.measureDuration(() -> {
-			final boolean changed1 = save(fileLoaderStations, useReducedHash);
-			final boolean changed2 = save(fileLoaderPlatforms, useReducedHash);
-			final boolean changed3 = save(fileLoaderSidings, useReducedHash);
-			final boolean changed4 = save(fileLoaderRoutes, useReducedHash);
-			final boolean changed5 = save(fileLoaderDepots, useReducedHash);
-			final boolean changed6 = save(fileLoaderLifts, useReducedHash);
-			final boolean changed7 = save(fileLoaderRails, useReducedHash);
-			final boolean changed8 = save(fileLoaderHomes, useReducedHash);
-			final boolean changed9 = save(fileLoaderLandmarks, useReducedHash);
+			final boolean changed1 = save(fileLoaderStations, autoSave);
+			final boolean changed2 = save(fileLoaderPlatforms, autoSave);
+			final boolean changed3 = save(fileLoaderSidings, autoSave);
+			final boolean changed4 = save(fileLoaderRoutes, autoSave);
+			final boolean changed5 = save(fileLoaderDepots, autoSave);
+			final boolean changed6 = save(fileLoaderLifts, autoSave);
+			final boolean changed7 = save(fileLoaderRails, autoSave);
+			final boolean changed8 = save(fileLoaderHomes, autoSave);
+			final boolean changed9 = save(fileLoaderLandmarks, autoSave);
 			return changed1 || changed2 || changed3 || changed4 || changed5 || changed6 || changed7 || changed8 || changed9;
 		});
-		if (changedAndDuration.left() || !useReducedHash) {
+		if (changedAndDuration.left() || !autoSave) {
 			log.info("Save complete for {} in {} second(s)", dimension, (float) changedAndDuration.rightLong() / MILLIS_PER_SECOND);
 		}
 
 		// Save settings
 		writeSettings.accept(new Settings(getCurrentMillis()));
-		if (useReducedHash) {
+		if (autoSave) {
 			fileLoaderSettings.save(false);
 		} else {
 			save(fileLoaderSettings, false);
 		}
 	}
 
-	private <T extends SerializedDataBaseWithId> boolean save(FileLoader<T> fileLoader, boolean useReducedHash) {
-		final IntIntImmutablePair saveCounts = fileLoader.save(useReducedHash);
+	private <T extends SerializedDataBaseWithId> boolean save(FileLoader<T> fileLoader, boolean autoSave) {
+		final IntIntImmutablePair saveCounts = fileLoader.save(autoSave);
 		final int changedCount = saveCounts.leftInt();
 		if (changedCount > 0) {
 			log.info("- Changed {}: {}", fileLoader.key, changedCount);

@@ -2,7 +2,6 @@ package org.mtr.legacy.data;
 
 import org.mtr.core.data.Position;
 import org.mtr.core.data.TransportMode;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.EnumHelper;
 import org.mtr.core.tool.Utilities;
@@ -11,9 +10,8 @@ import org.mtr.legacy.generated.data.RailNodeConnectionSchema;
 
 public final class RailNodeConnection extends RailNodeConnectionSchema {
 
-	public RailNodeConnection(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public RailNodeConnection(Fields fields) {
+		super(fields);
 	}
 
 	public Position getEndPosition() {

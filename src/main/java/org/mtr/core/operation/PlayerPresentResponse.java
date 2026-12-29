@@ -2,7 +2,6 @@ package org.mtr.core.operation;
 
 import lombok.extern.log4j.Log4j2;
 import org.mtr.core.generated.operation.PlayerPresentResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
 import java.util.UUID;
@@ -25,9 +24,8 @@ public class PlayerPresentResponse extends PlayerPresentResponseSchema {
 	/**
 	 * Deserialisation constructor used by the wire layer.
 	 */
-	public PlayerPresentResponse(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public PlayerPresentResponse(Fields fields) {
+		super(fields);
 	}
 
 	/**

@@ -3,24 +3,21 @@ package org.mtr.core.operation;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.mtr.core.data.AreaBase;
 import org.mtr.core.data.Position;
-import org.mtr.core.data.SavedRailBase;
 import org.mtr.core.generated.operation.NearbyAreasRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
-public final class NearbyAreasRequest<T extends AreaBase<T, U>, U extends SavedRailBase<U, T>> extends NearbyAreasRequestSchema {
+public final class NearbyAreasRequest extends NearbyAreasRequestSchema {
 
 	public NearbyAreasRequest(Position position, long radius) {
 		super(position, radius);
 	}
 
-	public NearbyAreasRequest(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public NearbyAreasRequest(Fields fields) {
+		super(fields);
 	}
 
-	public NearbyAreasResponse query(Simulator simulator, ObjectArraySet<T> areaSet) {
-		final NearbyAreasResponse nearbyAreasResponse = new NearbyAreasResponse(simulator);
+	public NearbyAreasResponse query(Simulator simulator, ObjectArraySet<? extends AreaBase> areaSet) {
+		final NearbyAreasResponse nearbyAreasResponse = new NearbyAreasResponse();
 		areaSet.forEach(area -> {
 			if (area.inArea(position, radius)) {
 				nearbyAreasResponse.add(area);

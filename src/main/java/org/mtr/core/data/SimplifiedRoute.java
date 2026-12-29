@@ -3,8 +3,10 @@ package org.mtr.core.data;
 import it.unimi.dsi.fastutil.ints.Int2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.SimplifiedRouteSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 /**
  * Compact, UI-oriented projection of a {@link Route} &mdash; the shape that ships to the
@@ -39,9 +41,12 @@ public final class SimplifiedRoute extends SimplifiedRouteSchema implements Comp
 		}
 	}
 
-	public SimplifiedRoute(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public SimplifiedRoute(Fields fields) {
+		super(fields);
+	}
+
+	public SimplifiedRoute(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public long getId() {

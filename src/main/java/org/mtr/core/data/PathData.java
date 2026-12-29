@@ -5,14 +5,15 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectObjectImmutablePair;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.PathDataSchema;
 import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.ConditionalList;
 import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
 
+import java.io.IOException;
 import java.util.Random;
 
 public class PathData extends PathDataSchema implements ConditionalList {
@@ -39,9 +40,13 @@ public class PathData extends PathDataSchema implements ConditionalList {
 		reversePositions = startPosition.compareTo(endPosition) > 0;
 	}
 
-	public PathData(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public PathData(Fields fields) {
+		super(fields);
+		reversePositions = startPosition.compareTo(endPosition) > 0;
+	}
+
+	public PathData(MessageUnpacker in) throws IOException {
+		super(in);
 		reversePositions = startPosition.compareTo(endPosition) > 0;
 	}
 

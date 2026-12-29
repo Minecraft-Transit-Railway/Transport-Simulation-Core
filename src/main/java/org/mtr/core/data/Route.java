@@ -2,11 +2,11 @@ package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.RouteSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
-import org.mtr.legacy.data.DataFixer;
 
+import java.io.IOException;
 import java.util.Locale;
 
 /**
@@ -27,9 +27,12 @@ public final class Route extends RouteSchema {
 		super(transportMode, data);
 	}
 
-	public Route(ReaderBase readerBase, Data data) {
-		super(DataFixer.convertRoute(readerBase), data);
-		updateData(readerBase);
+	public Route(Fields fields, Data data) {
+		super(fields, data);
+	}
+
+	public Route(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 	}
 
 	@Override

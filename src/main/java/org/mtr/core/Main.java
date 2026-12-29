@@ -7,6 +7,7 @@ import org.eclipse.jetty.servlet.ServletHolder;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.Depot;
 import org.mtr.core.generated.WebserverResources;
+import org.mtr.core.serializer.SerializedDataBase;
 import org.mtr.core.servlet.*;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
@@ -147,7 +148,7 @@ public class Main {
 	 * @param worldIndex  0-based dimension index, or {@code null} to broadcast to every simulator
 	 * @param queueObject opaque message payload, dispatched onto the target simulator's thread
 	 */
-	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject queueObject) {
+	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject<SerializedDataBase> queueObject) {
 		if (worldIndex == null) {
 			simulators.forEach(simulator -> simulator.sendMessageC2S(queueObject));
 		} else if (worldIndex >= 0 && worldIndex < simulators.size()) {
@@ -161,7 +162,7 @@ public class Main {
 	 * @param worldIndex 0-based dimension index; out-of-range values are silently ignored
 	 * @param callback   invoked once per drained message
 	 */
-	public void processMessagesS2C(int worldIndex, Consumer<QueueObject> callback) {
+	public void processMessagesS2C(int worldIndex, Consumer<QueueObject<?>> callback) {
 		if (worldIndex >= 0 && worldIndex < simulators.size()) {
 			simulators.get(worldIndex).processMessagesS2C(callback);
 		}

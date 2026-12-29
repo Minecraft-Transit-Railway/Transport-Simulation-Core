@@ -18,8 +18,8 @@ public final class LegacyRailLoader {
 	public static void load(Path savePath, ObjectArraySet<Rail> rails, boolean threadedFileLoading) {
 		final ObjectArraySet<LegacyRailNode> legacyRailNodes = new ObjectArraySet<>();
 		final ObjectArraySet<LegacySignalBlock> legacySignalBlocks = new ObjectArraySet<>();
-		new FileLoader<>(legacyRailNodes, LegacyRailNode::new, savePath, "rails", threadedFileLoading);
-		new FileLoader<>(legacySignalBlocks, LegacySignalBlock::new, savePath, "signal-blocks", threadedFileLoading);
+		FileLoader.readFiles(savePath.resolve("rails"), "rail-nodes", threadedFileLoading, LegacyRailNode::decodeAllSaved, (file, node) -> legacyRailNodes.add(node));
+		FileLoader.readFiles(savePath.resolve("signal-blocks"), "signal-blocks", threadedFileLoading, LegacySignalBlock::decodeAllSaved, (file, block) -> legacySignalBlocks.add(block));
 
 		final Object2ObjectOpenHashMap<UUID, DataFixer.RailType> railCache = new Object2ObjectOpenHashMap<>();
 

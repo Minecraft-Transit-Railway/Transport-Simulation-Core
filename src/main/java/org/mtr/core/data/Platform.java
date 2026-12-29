@@ -4,15 +4,16 @@ import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.PlatformSchema;
 import org.mtr.core.oba.Stop;
 import org.mtr.core.oba.StopDirection;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.EnumHelper;
 import org.mtr.core.tool.LatLon;
 import org.mtr.core.tool.Utilities;
-import org.mtr.legacy.data.DataFixer;
+
+import java.io.IOException;
 
 /**
  * A boarding location inside a {@link Station} where vehicles dwell to pick up and drop off
@@ -26,6 +27,8 @@ import org.mtr.legacy.data.DataFixer;
  */
 public final class Platform extends PlatformSchema {
 
+	public @Nullable Station area;
+
 	public final ObjectAVLTreeSet<Route> routes = new ObjectAVLTreeSet<>();
 	public final IntAVLTreeSet routeColors = new IntAVLTreeSet();
 	private final Long2ObjectOpenHashMap<@Nullable Angle> anglesFromDepot = new Long2ObjectOpenHashMap<>();
@@ -34,10 +37,12 @@ public final class Platform extends PlatformSchema {
 		super(position1, position2, transportMode, data);
 	}
 
-	public Platform(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
-		updateData(readerBase);
-		DataFixer.unpackPlatformDwellTime(readerBase, value -> dwellTime = value);
+	public Platform(Fields fields, Data data) {
+		super(fields, data);
+	}
+
+	public Platform(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 	}
 
 	public void setDwellTime(long dwellTime) {

@@ -2,7 +2,6 @@ package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generated.data.HomeSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
 import java.util.function.Consumer;
@@ -49,12 +48,11 @@ public final class Home extends HomeSchema {
 	/**
 	 * Deserialisation constructor used by the wire / on-disk layer.
 	 *
-	 * @param readerBase source to read persisted data from
+	 * @param fields decoded fields
 	 * @param data       the simulation engine or client data container
 	 */
-	public Home(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
-		updateData(readerBase);
+	public Home(Fields fields, Data data) {
+		super(fields, data);
 	}
 
 	/**
@@ -87,8 +85,10 @@ public final class Home extends HomeSchema {
 		}
 	}
 
-	public long getPopulation() {
-		return population;
+	public void writeVehicleCache() {
+		if (data instanceof final Simulator simulator) {
+			passengers.forEach(passenger -> passenger.writeVehicleCache(simulator));
+		}
 	}
 
 	/**
@@ -96,9 +96,5 @@ public final class Home extends HomeSchema {
 	 */
 	public void iteratePassengers(Consumer<Passenger> consumer) {
 		passengers.forEach(consumer);
-	}
-
-	public void setPopulation(long population) {
-		this.population = population;
 	}
 }

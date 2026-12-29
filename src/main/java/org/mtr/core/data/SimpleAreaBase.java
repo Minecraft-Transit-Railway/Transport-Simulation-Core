@@ -1,9 +1,11 @@
 package org.mtr.core.data;
 
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.AreaBaseSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
+
+import java.io.IOException;
 
 /**
  * Bare two-corner rectangular area without any owned rails &mdash; the bridge between the
@@ -18,18 +20,12 @@ public abstract class SimpleAreaBase extends AreaBaseSchema {
 		super(transportMode, data);
 	}
 
-	public SimpleAreaBase(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
+	public SimpleAreaBase(Fields fields, Data data) {
+		super(fields, data);
 	}
 
-	@Override
-	protected final Position getDefaultPosition1() {
-		return new Position(0, 0, 0);
-	}
-
-	@Override
-	protected final Position getDefaultPosition2() {
-		return new Position(0, 0, 0);
+	public SimpleAreaBase(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 	}
 
 	@Override

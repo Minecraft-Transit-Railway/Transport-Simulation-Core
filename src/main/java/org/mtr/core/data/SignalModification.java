@@ -2,8 +2,10 @@ package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.SignalModificationSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public final class SignalModification extends SignalModificationSchema {
 
@@ -11,9 +13,12 @@ public final class SignalModification extends SignalModificationSchema {
 		super(position1, position2, clearAll);
 	}
 
-	public SignalModification(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public SignalModification(Fields fields) {
+		super(fields);
+	}
+
+	public SignalModification(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	@Override

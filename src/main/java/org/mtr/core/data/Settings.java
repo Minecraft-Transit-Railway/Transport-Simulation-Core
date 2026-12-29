@@ -1,7 +1,6 @@
 package org.mtr.core.data;
 
 import org.mtr.core.generated.data.SettingsSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 
 public class Settings extends SettingsSchema implements Utilities {
@@ -10,9 +9,8 @@ public class Settings extends SettingsSchema implements Utilities {
 		super(lastSimulationMillis);
 	}
 
-	public Settings(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public Settings(Fields fields) {
+		super(fields);
 	}
 
 	@Override

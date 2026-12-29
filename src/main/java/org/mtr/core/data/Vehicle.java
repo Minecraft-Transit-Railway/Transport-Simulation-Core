@@ -11,7 +11,6 @@ import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.generated.data.VehicleSchema;
 import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
@@ -70,24 +69,11 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		this.isClientside = !(data instanceof Simulator);
 	}
 
-	public Vehicle(VehicleExtraData vehicleExtraData, @Nullable Siding siding, ReaderBase readerBase, Data data) {
-		super(readerBase, data);
+	public Vehicle(VehicleSchema.Fields fields, VehicleExtraData vehicleExtraData, @Nullable Siding siding, Data data) {
+		super(fields, data);
 		this.siding = siding;
 		this.vehicleExtraData = vehicleExtraData;
 		this.isClientside = !(data instanceof Simulator);
-		updateData(readerBase);
-	}
-
-	/**
-	 * Internal-only: the single-argument constructor used by
-	 * {@link org.mtr.core.operation.VehicleUpdate} when reconstructing a vehicle from a network
-	 * update. Wraps the read in a fresh {@link ClientData} so the resulting vehicle has somewhere
-	 * to look up cached references. <strong>Do not call from user code.</strong>
-	 */
-	@Deprecated
-	@SuppressWarnings("DeprecatedIsStillUsed")
-	public Vehicle(ReaderBase readerBase) {
-		this(new VehicleExtraData(readerBase), null, readerBase, new ClientData());
 	}
 
 	@Override
@@ -664,20 +650,20 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		}
 
 		if (siding != null) {
-			if (siding.area != null && data instanceof final Simulator simulator) {
+			if (siding.getArea() != null && data instanceof final Simulator simulator) {
 				final boolean needsUpdate = vehicleExtraData.checkForUpdate();
 				// TODO for continuous movement, maybe only send the path once rather than sending the entire path for each vehicle
 				final int pathUpdateIndex = transportMode.continuousMovement ? 0 : Math.max(0, index + 1);
 				simulator.clients.forEach(client -> {
 					final Position position = client.getPosition();
 					final double updateRadius = client.getUpdateRadius();
-					if ((minMaxPositions[0] == null || minMaxPositions[1] == null) ? siding.area.inArea(position, updateRadius) : Utilities.isBetween(position, minMaxPositions[0], minMaxPositions[1], updateRadius) || !closeToDepot() && vehicleExtraData.hasRidingEntity(client.uuid)) {
+					if ((minMaxPositions[0] == null || minMaxPositions[1] == null) ? siding.getArea().inArea(position, updateRadius) : Utilities.isBetween(position, minMaxPositions[0], minMaxPositions[1], updateRadius) || !closeToDepot() && vehicleExtraData.hasRidingEntity(client.uuid)) {
 						client.update(this, needsUpdate, pathUpdateIndex);
 					}
 				});
 			}
 
-			vehicleExtraData.setRoutePlatformInfo(siding.area, currentIndex);
+			vehicleExtraData.setRoutePlatformInfo(siding.getArea(), currentIndex);
 		}
 	}
 

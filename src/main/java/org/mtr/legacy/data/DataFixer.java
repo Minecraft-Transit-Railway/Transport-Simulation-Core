@@ -1,28 +1,29 @@
 package org.mtr.legacy.data;
 
-import it.unimi.dsi.fastutil.ints.IntConsumer;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import lombok.extern.log4j.Log4j2;
+import org.jspecify.annotations.Nullable;
 import org.msgpack.core.MessageBufferPacker;
 import org.msgpack.core.MessagePack;
 import org.msgpack.core.MessageUnpacker;
 import org.msgpack.value.Value;
+import org.msgpack.value.ValueFactory;
+import org.msgpack.value.ValueType;
 import org.mtr.core.data.*;
 import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.MessagePackReader;
-import org.mtr.core.serializer.MessagePackWriter;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.core.serializer.WriterBase;
+import org.mtr.core.serializer.MessagePackReadChecks;
 import org.mtr.core.tool.Angle;
+import org.mtr.core.tool.EnumHelper;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
+import java.util.Map;
 
-@Log4j2
+import static org.msgpack.value.ValueFactory.*;
+
 public final class DataFixer {
 
 	private static final int PACKED_X_LENGTH = 26;
@@ -31,171 +32,227 @@ public final class DataFixer {
 	private static final int Z_OFFSET = PACKED_Y_LENGTH;
 	private static final int X_OFFSET = PACKED_Y_LENGTH + PACKED_Z_LENGTH;
 
-	public static void unpackAreaBasePositions(ReaderBase readerBase, BiConsumer<Position, Position> consumer) {
-		readerBase.unpackInt("x_min", xMin -> readerBase.unpackInt("z_min", zMin -> readerBase.unpackInt("x_max", xMax -> readerBase.unpackInt("z_max", zMax -> consumer.accept(new Position(xMin, Long.MIN_VALUE, zMin), new Position(xMax, Long.MAX_VALUE, zMax))))));
-	}
+	/**
+	 * Old worlds mix snake_case maps, packed positions and two generations of rail files.
+	 * Only legacy inputs need a value tree. The generated reader owns all current defaults.
+	 */
+	public static @Nullable MessageUnpacker open(String type, byte[] bytes) throws IOException {
+		boolean convert = false;
+		boolean node = false;
+		try (final MessageUnpacker in = MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(bytes)) {
+			for (int remaining = MessagePackReadChecks.readMapSize(in); remaining > 0; remaining--) {
+				final String key = in.unpackString();
+				node |= key.equals("node_pos") || key.equals("rail_connections");
+				convert |= key.contains("_") || key.equals("zone") || key.equals("departures") || key.equals("facing")
+						|| key.equals("exits") && in.getNextFormat().getValueType() == ValueType.MAP;
+				in.skipValue();
+			}
+		}
+		if (type.equals("rail-nodes") != node) {
+			return null;
+		}
+		if (!convert) {
+			return MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(bytes);
+		}
 
-	public static void unpackDepotDepartures(ReaderBase readerBase, LongArrayList realTimeDepartures) {
-		readerBase.iterateIntArray("departures", realTimeDepartures::clear, realTimeDepartures::add);
-	}
-
-	public static void unpackPlatformDwellTime(ReaderBase readerBase, IntConsumer consumer) {
-		readerBase.unpackInt("dwell_time", value -> consumer.accept(value * 500));
-	}
-
-	public static ReaderBase convertRoute(ReaderBase readerBase) {
-		packExtra(readerBase, messagePackWriter -> {
-			final LongArrayList platformIds = new LongArrayList();
-			readerBase.iterateLongArray("platform_ids", platformIds::clear, platformIds::add);
-
-			if (!platformIds.isEmpty()) {
-				final ObjectArrayList<String> customDestinations = new ObjectArrayList<>();
-				readerBase.iterateStringArray("custom_destinations", customDestinations::clear, customDestinations::add);
-				final WriterBase.Array arrayWriter = messagePackWriter.writeArray("routePlatformData");
-
-				for (int i = 0; i < platformIds.size(); i++) {
-					final WriterBase childWriter = arrayWriter.writeChild();
-					childWriter.writeLong("platformId", platformIds.getLong(i));
-					if (i < customDestinations.size()) {
-						childWriter.writeString("customDestination", customDestinations.get(i));
-					}
+		final Object2ObjectArrayMap<String, Value> map = new Object2ObjectArrayMap<>();
+		try (final MessageUnpacker in = MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(bytes)) {
+			for (int remaining = MessagePackReadChecks.readMapSize(in); remaining > 0; remaining--) {
+				final String key = in.unpackString();
+				final Value value = in.unpackValue();
+				// In a legacy station the map keys are literal exit names, not field names.
+				readerBaseConvertKey(key, key.equals("exits") && value.isMapValue() ? value : withAliases(value), map);
+			}
+		}
+		if (type.equals("stations") || type.equals("depots")) {
+			if (map.containsKey("x_min") && map.containsKey("z_min") && map.containsKey("x_max") && map.containsKey("z_max")) {
+				map.put("position1", position(new Position(number(map, "x_min"), Long.MIN_VALUE, number(map, "z_min"))));
+				map.put("position2", position(new Position(number(map, "x_max"), Long.MAX_VALUE, number(map, "z_max"))));
+			}
+		}
+		if (type.equals("platforms") || type.equals("sidings")) {
+			if (map.containsKey("pos_1")) {
+				map.put("position1", position(convertPosition(number(map, "pos_1"))));
+			}
+			if (map.containsKey("pos_2")) {
+				map.put("position2", position(convertPosition(number(map, "pos_2"))));
+			}
+			if (map.containsKey("dwell_time")) {
+				map.put(type.equals("platforms") ? "dwellTime" : "manualToAutomaticTime", newInteger(number(map, "dwell_time") * 500));
+			}
+		}
+		switch (type) {
+			case "stations" -> {
+				if (map.containsKey("zone")) {
+					map.put("zone1", map.get("zone"));
+				}
+				if (map.containsKey("exits") && map.get("exits").isMapValue()) {
+					final List<Value> exits = new ArrayList<>();
+					map.get("exits").asMapValue().map().forEach((name, destinations) ->
+							exits.add(newMap(newString("name"), name, newString("destinations"), destinations)));
+					map.put("exits", newArray(exits));
 				}
 			}
-
-			final boolean[] isLightRailRoute = {false};
-			readerBase.unpackBoolean("is_light_rail_route", value -> isLightRailRoute[0] = value);
-			readerBase.unpackString("light_rail_route_number", value -> messagePackWriter.writeString("routeNumber", isLightRailRoute[0] ? value : ""));
-			readerBase.unpackBoolean("is_route_hidden", value -> messagePackWriter.writeBoolean("hidden", value));
-		});
-		return readerBase;
-	}
-
-	public static ReaderBase convertSavedRailBase(ReaderBase readerBase) {
-		packExtra(readerBase, messagePackWriter -> {
-			readerBase.unpackLong("pos_1", value -> convertPosition(value).serializeData(messagePackWriter.writeChild("position1")));
-			readerBase.unpackLong("pos_2", value -> convertPosition(value).serializeData(messagePackWriter.writeChild("position2")));
-		});
-		return readerBase;
-	}
-
-	public static ReaderBase convertSiding(ReaderBase readerBase) {
-		packExtra(readerBase, messagePackWriter -> {
-			readerBase.unpackInt("dwell_time", value -> messagePackWriter.writeLong("manualToAutomaticTime", value * 500L));
-			// meters/tick^2 to meters/millisecond^2
-			readerBase.unpackDouble("acceleration_constant", value -> {
-				messagePackWriter.writeDouble("acceleration", value / 50D / 50D);
-				messagePackWriter.writeDouble("deceleration", value / 50D / 50D);
-			});
-			readerBase.unpackInt("max_manual_speed", value -> {
-				if (value >= 0 && value <= RailType.DIAMOND.ordinal()) {
-					messagePackWriter.writeDouble("maxManualSpeed", RailType.values()[value].speedLimitMetersPerMillisecond);
+			case "depots" -> {
+				if (map.containsKey("departures")) {
+					map.put("realTimeDepartures", map.get("departures"));
 				}
-			});
-		});
-		return readerBase;
-	}
-
-	public static void unpackSidingVehicleCars(ReaderBase readerBase, TransportMode transportMode, double railLength, ObjectArrayList<VehicleCar> vehicleCars) {
-		readerBase.unpackString("train_type", baseTrainType -> readerBase.unpackString("train_custom_id", trainId -> {
-			try {
-				String newBaseTrainType = baseTrainType;
-				try {
-					newBaseTrainType = Enum.valueOf(TrainType.class, baseTrainType.toUpperCase(Locale.ENGLISH)).baseTrainType;
-				} catch (Exception ignored) {
-				}
-				final String[] trainTypeSplit = newBaseTrainType.split("_");
-				final int trainLength = Integer.parseInt(trainTypeSplit[trainTypeSplit.length - 2]) + 1;
-				final int trainWidth = Integer.parseInt(trainTypeSplit[trainTypeSplit.length - 1]);
-				final int trainCars = Math.min(transportMode.maxLength, (int) Math.floor(railLength / trainLength));
-				final double bogiePosition = trainLength < 10 ? 0 : trainLength * 0.34;
-				for (int i = 0; i < trainCars; i++) {
-					final int type = trainCars == 1 ? 3 : (i == 0 ? 1 : (i == trainCars - 1 ? 2 : 0));
-					final String vehicleId;
-					if (transportMode == TransportMode.TRAIN) {
-						if (trainId.startsWith("light_rail")) {
-							vehicleId = trainId + (trainId.endsWith("_rht") ? "" : "_lht");
-						} else {
-							vehicleId = trainId + (type == 0 ? "_trailer" : "_cab_" + type);
-						}
-					} else if (transportMode == TransportMode.CABLE_CAR) {
-						vehicleId = trainId + (trainId.endsWith("_rht") ? "" : "_lht");
-					} else if (transportMode == TransportMode.BOAT) {
-						vehicleId = trainId + "_small";
-					} else {
-						vehicleId = trainId;
-					}
-					vehicleCars.add(new VehicleCar(
-						vehicleId.toLowerCase(Locale.ENGLISH),
-						trainLength, trainWidth, 0,
-						-bogiePosition, bogiePosition,
-						(type & 0b01) == 0 ? 0 : 1, (type & 0b10) == 0 ? 0 : 1
-					));
-				}
-			} catch (Exception ignored) {
 			}
-		}));
+			case "sidings" -> convertSiding(map);
+			case "routes" -> convertRoute(map);
+			case "lifts" -> convertLift(map);
+		}
+
+		try (final MessageBufferPacker out = MessagePack.newDefaultBufferPacker()) {
+			out.packMapHeader(map.size());
+			for (final var entry : map.entrySet()) {
+				out.packString(entry.getKey());
+				out.packValue(entry.getValue());
+			}
+			return MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(out.toByteArray());
+		}
 	}
 
-	public static void unpackSidingMaxVehicles(ReaderBase readerBase, IntConsumer consumer) {
-		readerBase.unpackBoolean("is_manual", value1 -> {
-			if (value1) {
-				consumer.accept(-1);
-			} else {
-				readerBase.unpackBoolean("unlimited_trains", value2 -> {
-					if (value2) {
-						consumer.accept(0);
-					} else {
-						readerBase.unpackInt("max_trains", value3 -> consumer.accept(value3 + 1));
-					}
+	private static Value withAliases(Value value) {
+		if (value.isArrayValue()) {
+			return newArray(value.asArrayValue().list().stream().map(DataFixer::withAliases).toList());
+		}
+		if (value.isMapValue()) {
+			final Object2ObjectArrayMap<String, Value> fields = new Object2ObjectArrayMap<>();
+			value.asMapValue().map().forEach((key, child) -> readerBaseConvertKey(key.asStringValue().asString(), withAliases(child), fields));
+			final var builder = ValueFactory.newMapBuilder();
+			fields.forEach((key, child) -> builder.put(newString(key), child));
+			return builder.build();
+		}
+		return value;
+	}
+
+	private static long number(Map<String, Value> map, String key) {
+		return map.get(key).asIntegerValue().toLong();
+	}
+
+	private static Value position(Position position) {
+		return newMap(newString("x"), newInteger(position.getX()), newString("y"), newInteger(position.getY()), newString("z"), newInteger(position.getZ()));
+	}
+
+	private static void convertRoute(Map<String, Value> map) {
+		if (map.containsKey("platform_ids")) {
+			final var ids = map.get("platform_ids").asArrayValue();
+			final var destinations = map.getOrDefault("custom_destinations", newArray()).asArrayValue();
+			final List<Value> platforms = new ArrayList<>();
+			for (int i = 0; i < ids.size(); i++) {
+				platforms.add(newMap(newString("platformId"), ids.get(i), newString("customDestination"), i < destinations.size() ? destinations.get(i) : newString("")));
+			}
+			if (!platforms.isEmpty()) {
+				map.put("routePlatformData", newArray(platforms));
+			}
+		}
+		if (map.containsKey("light_rail_route_number")) {
+			map.put("routeNumber", map.getOrDefault("is_light_rail_route", newBoolean(false)).asBooleanValue().getBoolean() ? map.get("light_rail_route_number") : newString(""));
+		}
+		if (map.containsKey("is_route_hidden")) {
+			map.put("hidden", map.get("is_route_hidden"));
+		}
+	}
+
+	private static void convertLift(Map<String, Value> map) {
+		for (final String key : List.of("height", "width", "depth", "offsetX", "offsetY", "offsetZ", "style")) {
+			final Value value = map.get("lift" + Character.toUpperCase(key.charAt(0)) + key.substring(1));
+			if (value != null) {
+				map.put(key, switch (key) {
+					case "height", "offsetX", "offsetZ" -> newFloat(value.asNumberValue().toDouble() / 2);
+					case "style" -> value;
+					default -> newFloat(value.asNumberValue().toDouble());
 				});
 			}
-		});
+		}
+		if (map.containsKey("facing")) {
+			map.put("angle", newString(Angle.fromAngle(number(map, "facing") - 90).toString()));
+			final List<Value> floors = new ArrayList<>();
+			for (final Value floor : map.getOrDefault("floors", newArray()).asArrayValue()) {
+				floors.add(newMap(newString("position"), position(convertPosition(floor.asIntegerValue().toLong()))));
+			}
+			map.put("floors", newArray(floors));
+		}
 	}
 
-	public static ReaderBase convertStation(ReaderBase readerBase) {
-		packExtra(readerBase, messagePackWriter -> {
-			readerBase.unpackInt("zone", value -> messagePackWriter.writeLong("zone1", value));
-
-			if (readerBase instanceof MessagePackReader) {
-				try {
-					final Object2ObjectArrayMap<String, ObjectArrayList<String>> exits = new Object2ObjectArrayMap<>();
-					((MessagePackReader) readerBase).iterateMap("exits", (key, value) -> {
-						final ObjectArrayList<String> destinations = new ObjectArrayList<>();
-						exits.put(key, destinations);
-						value.asArrayValue().forEach(destination -> destinations.add(destination.asStringValue().asString()));
-					});
-
-					final WriterBase.Array exitsWriterBaseArray = messagePackWriter.writeArray("exits");
-					exits.forEach((name, destinations) -> {
-						final WriterBase writerBase = exitsWriterBaseArray.writeChild();
-						writerBase.writeString("name", name);
-						final WriterBase.Array destinationsWriterBaseArray = writerBase.writeArray("destinations");
-						destinations.forEach(destinationsWriterBaseArray::writeString);
-					});
-				} catch (Exception ignored) {
+	private static void convertSiding(Map<String, Value> map) throws IOException {
+		if (map.containsKey("acceleration_constant")) {
+			final Value acceleration = newFloat(map.get("acceleration_constant").asNumberValue().toDouble() / 2500);
+			map.put("acceleration", acceleration);
+			map.put("deceleration", acceleration);
+		}
+		if (map.containsKey("max_manual_speed")) {
+			final int speed = (int) number(map, "max_manual_speed");
+			if (speed >= 0 && speed <= RailType.DIAMOND.ordinal()) {
+				map.put("maxManualSpeed", newFloat(RailType.values()[speed].speedLimitMetersPerMillisecond));
+			}
+		}
+		if (map.containsKey("is_manual")) {
+			if (map.get("is_manual").asBooleanValue().getBoolean()) {
+				map.put("maxVehicles", newInteger(-1));
+			} else if (map.containsKey("unlimited_trains")) {
+				if (map.get("unlimited_trains").asBooleanValue().getBoolean()) {
+					map.put("maxVehicles", newInteger(0));
+				} else if (map.containsKey("max_trains")) {
+					map.put("maxVehicles", newInteger(number(map, "max_trains") + 1));
 				}
 			}
-		});
-
-		return readerBase;
+		}
+		if (map.containsKey("train_type") && map.containsKey("train_custom_id")) {
+			final TransportMode mode = EnumHelper.valueOf(TransportMode.TRAIN, map.getOrDefault("transportMode", newString("TRAIN")).asStringValue().asString());
+			final double length = map.getOrDefault("railLength", newInteger(0)).asNumberValue().toDouble();
+			final ObjectArrayList<VehicleCar> cars = new ObjectArrayList<>();
+			unpackSidingVehicleCars(map.get("train_type").asStringValue().asString(), map.get("train_custom_id").asStringValue().asString(), mode, length, cars);
+			try (final MessageBufferPacker out = MessagePack.newDefaultBufferPacker()) {
+				out.packArrayHeader(cars.size());
+				for (final VehicleCar car : cars) {
+					car.encodeAllSaved(out);
+				}
+				try (final MessageUnpacker in = MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(out.toByteArray())) {
+					map.put("vehicleCars", in.unpackValue());
+				}
+			}
+		}
 	}
 
-	public static ReaderBase convertLift(ReaderBase readerBase) {
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("lift_height", value -> messagePackWriter.writeDouble("height", value / 2D)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("lift_width", value -> messagePackWriter.writeDouble("width", value)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("lift_depth", value -> messagePackWriter.writeDouble("depth", value)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("lift_offset_x", value -> messagePackWriter.writeDouble("offsetX", value / 2D)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("lift_offset_y", value -> messagePackWriter.writeDouble("offsetY", value)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("lift_offset_z", value -> messagePackWriter.writeDouble("offsetZ", value / 2D)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackString("lift_style", value -> messagePackWriter.writeString("style", value)));
-		packExtra(readerBase, messagePackWriter -> readerBase.unpackInt("facing", value -> {
-			messagePackWriter.writeString("angle", Angle.fromAngle(value - 90).toString());
-			final ObjectArrayList<LiftFloor> liftFloors = new ObjectArrayList<>();
-			readerBase.iterateLongArray("floors", () -> {
-			}, floor -> liftFloors.add(new LiftFloor(convertPosition(floor))));
-			messagePackWriter.writeDataset(liftFloors, "floors");
-		}));
-		return readerBase;
+	private static void unpackSidingVehicleCars(String baseTrainType, String trainId, TransportMode transportMode, double railLength, ObjectArrayList<VehicleCar> vehicleCars) {
+		try {
+			String newBaseTrainType = baseTrainType;
+			try {
+				newBaseTrainType = Enum.valueOf(TrainType.class, baseTrainType.toUpperCase(Locale.ENGLISH)).baseTrainType;
+			} catch (Exception ignored) {
+			}
+			final String[] trainTypeSplit = newBaseTrainType.split("_");
+			final int trainLength = Integer.parseInt(trainTypeSplit[trainTypeSplit.length - 2]) + 1;
+			final int trainWidth = Integer.parseInt(trainTypeSplit[trainTypeSplit.length - 1]);
+			final int trainCars = Math.min(transportMode.maxLength, (int) Math.floor(railLength / trainLength));
+			final double bogiePosition = trainLength < 10 ? 0 : trainLength * 0.34;
+			for (int i = 0; i < trainCars; i++) {
+				final int type = trainCars == 1 ? 3 : (i == 0 ? 1 : (i == trainCars - 1 ? 2 : 0));
+				final String vehicleId;
+				if (transportMode == TransportMode.TRAIN) {
+					if (trainId.startsWith("light_rail")) {
+						vehicleId = trainId + (trainId.endsWith("_rht") ? "" : "_lht");
+					} else {
+						vehicleId = trainId + (type == 0 ? "_trailer" : "_cab_" + type);
+					}
+				} else if (transportMode == TransportMode.CABLE_CAR) {
+					vehicleId = trainId + (trainId.endsWith("_rht") ? "" : "_lht");
+				} else if (transportMode == TransportMode.BOAT) {
+					vehicleId = trainId + "_small";
+				} else {
+					vehicleId = trainId;
+				}
+				vehicleCars.add(new VehicleCar(
+					vehicleId.toLowerCase(Locale.ENGLISH),
+					trainLength, trainWidth, 0,
+					-bogiePosition, bogiePosition,
+					(type & 0b01) == 0 ? 0 : 1, (type & 0b10) == 0 ? 0 : 1
+				));
+			}
+		} catch (Exception ignored) {
+		}
 	}
 
 	public static void readerBaseConvertKey(String key, Value value, Object2ObjectArrayMap<String, Value> map) {
@@ -224,19 +281,6 @@ public final class DataFixer {
 			(int) (packedPosition << 64 - PACKED_Y_LENGTH >> 64 - PACKED_Y_LENGTH),
 			(int) (packedPosition << 64 - Z_OFFSET - PACKED_Z_LENGTH >> 64 - PACKED_Z_LENGTH)
 		);
-	}
-
-	private static void packExtra(ReaderBase readerBase, Consumer<MessagePackWriter> consumer) {
-		try (final MessageBufferPacker messageBufferPacker = MessagePack.newDefaultBufferPacker()) {
-			final MessagePackWriter messagePackWriter = new MessagePackWriter(messageBufferPacker);
-			consumer.accept(messagePackWriter);
-			messagePackWriter.serialize();
-			try (final MessageUnpacker messageUnpacker = MessagePack.newDefaultUnpacker(messageBufferPacker.toByteArray())) {
-				readerBase.merge(new MessagePackReader(messageUnpacker));
-			}
-		} catch (Exception e) {
-			log.error("Failed to apply legacy data fixer", e);
-		}
 	}
 
 	public enum RailType {

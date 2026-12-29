@@ -4,22 +4,18 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongAVLTreeSet;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import lombok.Getter;
+import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.generated.data.DepotSchema;
 import org.mtr.core.operation.UpdateDataResponse;
 import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.core.serializer.WriterBase;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
-import org.mtr.legacy.data.DataFixer;
 
 import java.util.Collections;
-import java.util.function.IntConsumer;
 
 /**
  * A bundle of {@link Siding}s plus the platform-by-platform route they all serve.
@@ -39,72 +35,35 @@ public final class Depot extends DepotSchema implements Utilities {
 	private long repeatDepartures;
 
 	public final ObjectArrayList<Route> routes = new ObjectArrayList<>();
+	public final ObjectArraySet<Siding> savedRails = new ObjectArraySet<>();
 
-	@Getter
-	private final ObjectArrayList<PathData> path = new ObjectArrayList<>();
 	/**
 	 * A temporary list to store all platforms of the vehicle instructions as well as the route used to get to each platform. Repeated platforms are ignored.
 	 */
 	private final ObjectArrayList<PlatformRouteDetails> platformsInRoute = new ObjectArrayList<>();
-	private final ObjectArrayList<SidingPathFinder<Station, Platform, Station, Platform>> sidingPathFinders = new ObjectArrayList<>();
+	private final ObjectArrayList<SidingPathFinder<Platform, Platform>> sidingPathFinders = new ObjectArrayList<>();
 	private final LongAVLTreeSet generatingSidingIds = new LongAVLTreeSet();
 
-	/**
-	 * Continuous-movement vehicles (e.g. cable cars) depart at fixed-period intervals.
-	 */
-	public static final int CONTINUOUS_MOVEMENT_FREQUENCY = 8000;
 	/**
 	 * MTR depot frequencies are expressed in trains-per-hour scaled by this constant so the
 	 * timetable maths can stay in integer arithmetic. Equivalent to four hours of milliseconds —
 	 * picked so the smallest non-zero frequency (1 train per 4h) maps to {@code intervalMillis = MILLIS_PER_HOUR}.
 	 */
 	private static final long FREQUENCY_BASE_MILLIS = 4L * MILLIS_PER_HOUR;
-	private static final String KEY_PATH = "path";
 
 	/**
-	 * Create a new depot for the given transport mode in the specified simulation or client context.
+	 * Create a new depot for the given transport mode in the specified simulation.
 	 */
 	public Depot(TransportMode transportMode, Data data) {
 		super(transportMode, data);
 	}
 
-	/**
-	 * Deserialisation constructor used by the wire / on-disk layer.
-	 *
-	 * @param readerBase source to read persisted data from
-	 * @param data       the simulation engine or client data container
-	 */
-	public Depot(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
-		readerBase.iterateReaderArray(KEY_PATH, path::clear, readerBaseChild -> path.add(new PathData(readerBaseChild)));
-		super.updateData(readerBase);
-		DataFixer.unpackDepotDepartures(readerBase, realTimeDepartures);
+	public Depot(Fields fields, Data data) {
+		super(fields, data);
 	}
 
-	@Override
-	public void updateData(ReaderBase readerBase) {
-		// If this is serverside, don't update these values from an incoming update packet
-		final long tempLastGeneratedMillis = lastGeneratedMillis;
-		final GeneratedStatus tempLastGeneratedStatus = lastGeneratedStatus;
-		final long tempLastGeneratedFailedStartId = lastGeneratedFailedStartId;
-		final long tempLastGeneratedFailedEndId = lastGeneratedFailedEndId;
-		final long tempLastGeneratedFailedSidingCount = lastGeneratedFailedSidingCount;
-		super.updateData(readerBase);
-		// Only the simulator-side `Data` is authoritative for generation status; on the client the
-		// schema-supplied fields are kept as-is.
-		if (data instanceof Simulator) {
-			lastGeneratedMillis = tempLastGeneratedMillis;
-			lastGeneratedStatus = tempLastGeneratedStatus;
-			lastGeneratedFailedStartId = tempLastGeneratedFailedStartId;
-			lastGeneratedFailedEndId = tempLastGeneratedFailedEndId;
-			lastGeneratedFailedSidingCount = tempLastGeneratedFailedSidingCount;
-		}
-	}
-
-	@Override
-	public void serializeFullData(WriterBase writerBase) {
-		super.serializeFullData(writerBase);
-		writerBase.writeDataset(path, KEY_PATH);
+	public ObjectArrayList<PathData> getPath() {
+		return path;
 	}
 
 	/**
@@ -113,7 +72,7 @@ public final class Depot extends DepotSchema implements Utilities {
 	 */
 	public void init() {
 		writePathCache();
-		savedRails.forEach(Siding::init); // Sidings not under a depot will be ignored, but it doesn't matter
+		savedRails.forEach(Siding::init);
 		generatePlatformDirectionsAndWriteDeparturesToSidings();
 	}
 
@@ -123,98 +82,6 @@ public final class Depot extends DepotSchema implements Utilities {
 	public void writePathCache() {
 		PathData.writePathCache(path, data, transportMode);
 		savedRails.forEach(Siding::writePathCache);
-	}
-
-	/**
-	 * @param useRealTime whether to use wall-clock time ({@code true}) or in-game time ({@code false})
-	 *                    for departure scheduling
-	 */
-	public void setUseRealTime(boolean useRealTime) {
-		this.useRealTime = useRealTime;
-	}
-
-	/**
-	 * Set the departure frequency for a given hour of the day.
-	 *
-	 * @param hour      hour index (0-23)
-	 * @param frequency trains per hour
-	 */
-	public void setFrequency(int hour, int frequency) {
-		if (hour >= 0 && hour < HOURS_PER_DAY) {
-			while (frequencies.size() < HOURS_PER_DAY) {
-				frequencies.add(0);
-			}
-			frequencies.set(hour, Math.max(0, frequency));
-		}
-	}
-
-	/**
-	 * @param repeatInfinitely whether the departure schedule should loop forever ({@code true})
-	 *                         or respect the in-game day length ({@code false})
-	 */
-	public void setRepeatInfinitely(boolean repeatInfinitely) {
-		this.repeatInfinitely = repeatInfinitely;
-	}
-
-	/**
-	 * @param cruisingAltitude the altitude at which vehicles in this depot travel
-	 */
-	public void setCruisingAltitude(long cruisingAltitude) {
-		this.cruisingAltitude = cruisingAltitude;
-	}
-
-	/**
-	 * @return the list of route IDs associated with this depot
-	 */
-	public LongArrayList getRouteIds() {
-		return routeIds;
-	}
-
-	/**
-	 * @return the timestamp of the last path generation attempt
-	 */
-	public long getLastGeneratedMillis() {
-		return lastGeneratedMillis;
-	}
-
-	/**
-	 * @return the status of the last path generation attempt
-	 */
-	public GeneratedStatus getLastGeneratedStatus() {
-		return lastGeneratedStatus;
-	}
-
-	/**
-	 * @param generationStatusConsumer               if path generation failed between two saved rails, this consumer will be called with the saved rail IDs that path generation failed at
-	 * @param lastGeneratedFailedSidingCountConsumer if path generation failed between the siding and the main path, this consumer will be called with the number of sidings that couldn't connect to the main path
-	 */
-	public void getFailedPlatformIds(GenerationStatusConsumer generationStatusConsumer, IntConsumer lastGeneratedFailedSidingCountConsumer) {
-		if (lastGeneratedFailedStartId != 0 && lastGeneratedFailedEndId != 0) {
-			generationStatusConsumer.accept(lastGeneratedFailedStartId, lastGeneratedFailedEndId);
-		}
-		if (lastGeneratedFailedSidingCount > 0) {
-			lastGeneratedFailedSidingCountConsumer.accept((int) lastGeneratedFailedSidingCount);
-		}
-	}
-
-	public boolean getRepeatInfinitely() {
-		return repeatInfinitely;
-	}
-
-	public long getCruisingAltitude() {
-		return cruisingAltitude;
-	}
-
-	public boolean getUseRealTime() {
-		return useRealTime;
-	}
-
-	public long getFrequency(int hour) {
-		return hour >= 0 && hour < Math.min(HOURS_PER_DAY, frequencies.size()) ? frequencies.getLong(hour) : 0;
-	}
-
-	public LongArrayList getRealTimeDepartures() {
-		return realTimeDepartures;
 	}
 
 	/**
@@ -534,16 +401,8 @@ public final class Depot extends DepotSchema implements Utilities {
 	}
 
 	@FunctionalInterface
-	public interface GenerationStatusConsumer {
-		void accept(long lastGeneratedFailedStartId, long lastGeneratedFailedEndId);
-	}
-
-	@FunctionalInterface
 	private interface OnGenerationComplete {
 		void accept(boolean forceComplete);
 	}
 
-	public enum GeneratedStatus {
-		NONE, SUCCESSFUL, NO_SIDINGS, TWO_PLATFORMS_REQUIRED, PATH_NOT_FOUND
-	}
 }

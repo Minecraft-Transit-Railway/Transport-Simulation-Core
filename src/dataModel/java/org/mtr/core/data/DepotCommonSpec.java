@@ -17,7 +17,7 @@ public class DepotCommonSpec extends AreaBaseSpec {
 
 	@NoC2S @Range(min = 0) long lastGeneratedMillis;
 
-	@NoC2S Depot.GeneratedStatus lastGeneratedStatus;
+	@NoC2S DepotCommon.GeneratedStatus lastGeneratedStatus;
 
 	@NoC2S long lastGeneratedFailedStartId;
 

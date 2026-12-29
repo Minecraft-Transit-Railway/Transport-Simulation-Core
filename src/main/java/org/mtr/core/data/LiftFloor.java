@@ -1,7 +1,9 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.LiftFloorSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public class LiftFloor extends LiftFloorSchema {
 
@@ -14,9 +16,12 @@ public class LiftFloor extends LiftFloorSchema {
 		setNumberAndDescription(number, description);
 	}
 
-	public LiftFloor(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public LiftFloor(Fields fields) {
+		super(fields);
+	}
+
+	public LiftFloor(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public Position getPosition() {

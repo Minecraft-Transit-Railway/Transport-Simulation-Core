@@ -1,7 +1,9 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.InterchangeColorsForStationNameSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public class InterchangeColorsForStationName extends InterchangeColorsForStationNameSchema {
 
@@ -9,9 +11,12 @@ public class InterchangeColorsForStationName extends InterchangeColorsForStation
 		super(stationName);
 	}
 
-	public InterchangeColorsForStationName(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public InterchangeColorsForStationName(Fields fields) {
+		super(fields);
+	}
+
+	public InterchangeColorsForStationName(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public void forEach(ColorConsumer consumer) {

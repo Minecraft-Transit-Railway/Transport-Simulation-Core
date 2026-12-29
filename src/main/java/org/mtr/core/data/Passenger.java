@@ -6,13 +6,14 @@ import it.unimi.dsi.fastutil.objects.ObjectBooleanImmutablePair;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.directions.DirectionsFinder;
 import org.mtr.core.generated.data.PassengerSchema;
 import org.mtr.core.map.DirectionsRequest;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
 import java.util.Random;
 
 /**
@@ -114,29 +115,12 @@ public final class Passenger extends PassengerSchema {
 		super(TransportMode.values()[0], data);
 	}
 
-	/**
-	 * Deserialisation constructor used by the wire / on-disk layer.
-	 *
-	 * @param readerBase source to read persisted data from
-	 * @param data       the simulation engine or client data container
-	 */
-	public Passenger(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
-		updateData(readerBase);
+	public Passenger(Fields fields, Data data) {
+		super(fields, data);
 	}
 
-	/**
-	 * Internal-only: the single-argument constructor used by
-	 * {@link org.mtr.core.generated.data.HomeSchema} when reconstructing the {@code passengers}
-	 * array. Wraps the read in a fresh {@link ClientData} so the resulting passenger has somewhere
-	 * to look up cached references. <strong>Do not call from user code.</strong>
-	 *
-	 * @deprecated Use {@link #Passenger(ReaderBase, Data)} instead for simulator-side usage.
-	 */
-	@Deprecated
-	@SuppressWarnings("DeprecatedIsStillUsed")
-	public Passenger(ReaderBase readerBase) {
-		this(readerBase, new ClientData());
+	public Passenger(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 	}
 
 	@Override
@@ -183,7 +167,7 @@ public final class Passenger extends PassengerSchema {
 	 * @param simulator current simulation engine
 	 * @return {@code true} if the passenger's state became dirty during this tick
 	 */
-	public boolean tick(Home home, Simulator simulator) {
+	boolean tick(Home home, Simulator simulator) {
 		homeId = home.getId();
 		this.home = home;
 		if (currentLandmark == null && endLandmarkId != 0) {
@@ -318,6 +302,7 @@ public final class Passenger extends PassengerSchema {
 		return dirty;
 	}
 
+	// Renderers only need the transferred IDs and direction list. Route and vehicle caches stay local.
 	public long getHomeId() {
 		return homeId;
 	}
@@ -354,7 +339,7 @@ public final class Passenger extends PassengerSchema {
 	 * passenger was away), the call is silently skipped — the next tick will detect the vanished
 	 * vehicle and replan.</p>
 	 */
-	public void writeVehicleCache(Simulator simulator) {
+	void writeVehicleCache(Simulator simulator) {
 		if (vehicleCarNumber >= 0) {
 			final Siding siding = sidingId == 0 ? null : simulator.sidingIdMap.get(sidingId);
 			final Vehicle vehicle = siding == null ? null : siding.getVehicleById(vehicleId);

@@ -1,7 +1,6 @@
 package org.mtr.legacy.data;
 
 import org.mtr.core.data.Position;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 import org.mtr.legacy.generated.data.SignalBlockSchema;
 
@@ -9,9 +8,8 @@ import java.util.UUID;
 
 public final class LegacySignalBlock extends SignalBlockSchema {
 
-	public LegacySignalBlock(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public LegacySignalBlock(Fields fields) {
+		super(fields);
 	}
 
 	@Override

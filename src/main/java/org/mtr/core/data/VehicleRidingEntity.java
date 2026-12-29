@@ -1,8 +1,9 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.VehicleRidingEntitySchema;
-import org.mtr.core.serializer.ReaderBase;
 
+import java.io.IOException;
 import java.util.UUID;
 
 public class VehicleRidingEntity extends VehicleRidingEntitySchema {
@@ -14,9 +15,13 @@ public class VehicleRidingEntity extends VehicleRidingEntitySchema {
 		this.uuid = uuid;
 	}
 
-	public VehicleRidingEntity(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public VehicleRidingEntity(Fields fields) {
+		super(fields);
+		uuid = UUID.fromString(clientId);
+	}
+
+	public VehicleRidingEntity(MessageUnpacker in) throws IOException {
+		super(in);
 		uuid = UUID.fromString(clientId);
 	}
 

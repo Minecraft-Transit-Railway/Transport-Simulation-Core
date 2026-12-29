@@ -3,14 +3,14 @@ package org.mtr.core.data;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.LiftSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
-import org.mtr.legacy.data.DataFixer;
 
+import java.io.IOException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -20,10 +20,6 @@ public class Lift extends LiftSchema implements Utilities {
 	private Position minPosition = new Position(0, 0, 0);
 	private Position maxPosition = new Position(0, 0, 0);
 	private final LongArrayList distances = new LongArrayList();
-	/**
-	 * If a lift is clientside, don't close the doors or add instructions. Always wait for a socket update instead.
-	 */
-	private final boolean isClientside;
 
 	private static final float MAX_SPEED = 10F / MILLIS_PER_SECOND; // 10 m/s
 	private static final int DOOR_OPEN_TIME = 2000;
@@ -33,18 +29,16 @@ public class Lift extends LiftSchema implements Utilities {
 
 	public Lift(Data data) {
 		super(TransportMode.values()[0], data);
-		this.isClientside = !(data instanceof Simulator);
 	}
 
-	public Lift(ReaderBase readerBase, Data data) {
-		super(DataFixer.convertLift(readerBase), data);
-		this.isClientside = !(data instanceof Simulator);
-		updateData(readerBase);
+	public Lift(Fields fields, Data data) {
+		super(fields, data);
+		setDistances();
+		needsUpdate = true;
 	}
 
-	@Override
-	public void updateData(ReaderBase readerBase) {
-		super.updateData(readerBase);
+	public Lift(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 		setDistances();
 		needsUpdate = true;
 	}
@@ -55,31 +49,42 @@ public class Lift extends LiftSchema implements Utilities {
 	}
 
 	public void tick(long millisElapsed) {
-		if (stoppingCoolDown > 0) {
-			stoppingCoolDown = Math.max(stoppingCoolDown - millisElapsed, 0);
-			if (stoppingCoolDown == 0) {
-				if (isClientside) {
-					stoppingCoolDown = 1; // clientside lifts should always wait for a socket update before moving
-				} else {
-					needsUpdate = true;
+		if (data instanceof final Simulator simulator) {
+			advance(millisElapsed, true);
+			simulator.clients.forEach(client -> {
+				if (Utilities.isBetween(client.getPosition(), minPosition, maxPosition, client.getUpdateRadius())) {
+					client.update(this, needsUpdate);
 				}
+			});
+			needsUpdate = false;
+		} else {
+			advance(millisElapsed, false);
+		}
+	}
+
+	/** Clients interpolate motion, but only the simulator may consume a stop or release the doors. */
+	private void advance(long millisElapsed, boolean simulate) {
+		if (stoppingCoolDown > 0) {
+			stoppingCoolDown = Math.max(stoppingCoolDown - millisElapsed, simulate ? 0 : 1);
+			if (stoppingCoolDown == 0) {
+				needsUpdate = true;
 			}
 		} else {
 			if (instructions.isEmpty()) {
-				speed = Math.max(Math.abs(speed) - Siding.ACCELERATION_DEFAULT * millisElapsed, 0) * Math.signum(speed);
+				speed = Math.max(Math.abs(speed) - SidingCommon.ACCELERATION_DEFAULT * millisElapsed, 0) * Math.signum(speed);
 			} else {
 				final long nextInstructionProgress = getProgress(instructions.getFirst().getFloor());
 
-				if (speed * speed / 2 / Siding.ACCELERATION_DEFAULT > Math.abs(nextInstructionProgress - railProgress)) {
-					speed = Math.max(Math.abs(speed) - Siding.ACCELERATION_DEFAULT * millisElapsed, Siding.ACCELERATION_DEFAULT) * Math.signum(speed);
+				if (speed * speed / 2 / SidingCommon.ACCELERATION_DEFAULT > Math.abs(nextInstructionProgress - railProgress)) {
+					speed = Math.max(Math.abs(speed) - SidingCommon.ACCELERATION_DEFAULT * millisElapsed, SidingCommon.ACCELERATION_DEFAULT) * Math.signum(speed);
 				} else {
-					speed = Utilities.clampSafe(speed + Siding.ACCELERATION_DEFAULT * millisElapsed * Math.signum(nextInstructionProgress - railProgress), -MAX_SPEED, MAX_SPEED);
+					speed = Utilities.clampSafe(speed + SidingCommon.ACCELERATION_DEFAULT * millisElapsed * Math.signum(nextInstructionProgress - railProgress), -MAX_SPEED, MAX_SPEED);
 				}
 
 				if (Math.abs(railProgress - nextInstructionProgress) <= Math.abs(speed * millisElapsed)) {
 					railProgress = nextInstructionProgress;
 					speed = 0;
-					if (!isClientside) {
+					if (simulate) {
 						instructions.removeFirst();
 						stoppingCoolDown = STOPPING_TIME;
 						needsUpdate = true;
@@ -89,16 +94,6 @@ public class Lift extends LiftSchema implements Utilities {
 
 			railProgress = Utilities.clampSafe(railProgress + speed * millisElapsed, 0, getProgress(Integer.MAX_VALUE));
 		}
-
-		if (data instanceof final Simulator simulator) {
-			simulator.clients.forEach(client -> {
-				if (Utilities.isBetween(client.getPosition(), minPosition, maxPosition, client.getUpdateRadius())) {
-					client.update(this, needsUpdate);
-				}
-			});
-
-			needsUpdate = false;
-		}
 	}
 
 	/**
@@ -107,7 +102,7 @@ public class Lift extends LiftSchema implements Utilities {
 	 * @return the distance the lift has to travel before fulfilling the instruction or -1 if button can't be pressed
 	 */
 	public double pressButton(LiftInstruction liftInstruction, boolean add) {
-		if (isClientside) {
+		if (!(data instanceof Simulator)) {
 			return -1;
 		}
 
@@ -120,7 +115,7 @@ public class Lift extends LiftSchema implements Utilities {
 		final LiftDirection buttonDirection = liftInstruction.getDirection();
 		// Track the lift direction, progress, and distance covered when iterating through the existing instructions
 		LiftDirection tempDirection = getDirection();
-		double tempProgress = railProgress + speed * speed / 2 / Siding.ACCELERATION_DEFAULT * Math.signum(speed);
+		double tempProgress = railProgress + speed * speed / 2 / SidingCommon.ACCELERATION_DEFAULT * Math.signum(speed);
 		double distance = 0;
 
 		for (int i = 0; i < instructions.size(); i++) {

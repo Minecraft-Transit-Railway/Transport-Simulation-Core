@@ -1,7 +1,6 @@
 package org.mtr.legacy.data;
 
 import org.mtr.core.data.Position;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 import org.mtr.legacy.generated.data.RailNodeSchema;
 
@@ -9,9 +8,8 @@ import java.util.function.Consumer;
 
 public final class LegacyRailNode extends RailNodeSchema {
 
-	public LegacyRailNode(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public LegacyRailNode(Fields fields) {
+		super(fields);
 	}
 
 	@Override

@@ -10,7 +10,6 @@ import org.dynmap.markers.MarkerAPI;
 import org.dynmap.markers.MarkerSet;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.AreaBase;
-import org.mtr.core.data.SavedRailBase;
 import org.mtr.core.simulation.Simulator;
 
 /**
@@ -62,7 +61,7 @@ public final class UpdateDynmap implements UpdateWebMap {
 		}
 	}
 
-	private static <T extends AreaBase<T, U>, U extends SavedRailBase<U, T>> void updateDynmap(String dimension, ObjectArraySet<T> areas, String areasId, String areasTitle, String areaAreasId, String areaAreasTitle, String iconKey) {
+	private static <T extends AreaBase> void updateDynmap(String dimension, ObjectArraySet<T> areas, String areasId, String areasTitle, String areaAreasId, String areaAreasTitle, String iconKey) {
 		if (dynmapCommonAPI != null) {
 			final String worldId = switch (dimension) {
 				case "minecraft/overworld" -> "world";
