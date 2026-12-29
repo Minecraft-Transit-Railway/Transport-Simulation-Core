@@ -131,7 +131,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		generatePathDistancesAndTimeSegments();
 		if (pendingVehicles != null) {
 			for (final VehicleSchema.Fields fields : pendingVehicles) {
-				final Vehicle vehicle = new Vehicle(fields, createExtraData(area, defaultPathData), this, data);
+				final Vehicle vehicle = new Vehicle(fields, createExtraData(area, defaultPathData), this, (Simulator) data);
 				if (vehicleIdMap.put(vehicle.getId(), vehicle) != null) {
 					log.warn("Duplicate vehicle {} on siding {}, using last entry", vehicle.getId(), id);
 				}
@@ -282,7 +282,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 
 		if (defaultPathData != null && !vehicleCars.isEmpty() && spawnTrain && (getIsUnlimited() || vehicleIdMap.size() < getMaxVehicles())) {
-			final Vehicle vehicle = new Vehicle(createExtraData(area, defaultPathData), this, transportMode, data);
+			final Vehicle vehicle = new Vehicle(createExtraData(area, defaultPathData), this, transportMode, (Simulator) data);
 			vehicleIdMap.put(vehicle.getId(), vehicle);
 		}
 
@@ -337,7 +337,10 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	public void iterateVehiclesAndRidingEntities(BiConsumer<VehicleExtraData, VehicleRidingEntity> consumer) {
-		vehicleIdMap.values().forEach(vehicle -> vehicle.vehicleExtraData.iterateRidingEntities(vehicleRidingEntity -> consumer.accept(vehicle.vehicleExtraData, vehicleRidingEntity)));
+		for (final Vehicle vehicle : vehicleIdMap.values()) {
+			final VehicleExtraData extraData = vehicle.getVehicleExtraData();
+			extraData.iterateRidingEntities(rider -> consumer.accept(extraData, rider));
+		}
 	}
 
 	/**
@@ -369,7 +372,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		iterateArrivals(currentMillis, platform.getId(), 0, MILLIS_PER_DAY, (vehicle, trip, tripStopIndex, stopTime, scheduledArrivalTime, scheduledDepartureTime, predicted, deviation, departureIndex, departureOffset) -> {
 			if (scheduledArrivalTime + deviation < maxArrivalAndCount[0] || maxArrivalAndCount[1] < count) {
 				final ArrivalResponse arrivalResponse = new ArrivalResponse(stopTime.customDestination, scheduledArrivalTime + deviation, scheduledDepartureTime + deviation, deviation, predicted, departureIndex, stopTime.tripStopIndex, trip.route, platform);
-				arrivalResponse.setCarDetails(getVehicleCars(), vehicle == null ? null : vehicle.vehicleExtraData.passengers);
+				arrivalResponse.setCarDetails(getVehicleCars(), vehicle == null ? null : vehicle.passengers);
 				tempArrivalResponseList.add(arrivalResponse);
 				maxArrivalAndCount[0] = Math.max(maxArrivalAndCount[0], scheduledArrivalTime + deviation);
 				maxArrivalAndCount[1]++;

@@ -7,22 +7,14 @@ import org.mtr.core.generator.javadsl.Range;
 
 @Generate
 @ManualDecodeConstruction
-@JavaExtends("org.mtr.core.data.NameColorDataBase")
-public class VehicleSpec extends NameColorDataBaseSpec {
-
-	@Range(min = 0) double speed;
-
-	@Range(min = 0) double railProgress;
+@JavaExtends("org.mtr.core.data.VehicleCommon")
+public class VehicleSpec extends VehicleCommonSpec {
 
 	@Range(min = 0) long elapsedDwellTime;
 
 	@Range(min = 0) long nextStoppingIndexAto;
 
 	@Range(min = 0) long nextStoppingIndexManual;
-
-	boolean reversed;
-
-	long departureIndex = -1;
 
 	long sidingDepartureTime = -1;
 }

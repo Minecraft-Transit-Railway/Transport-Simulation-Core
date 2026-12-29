@@ -11,7 +11,7 @@ import org.mtr.core.data.Lift;
 import org.mtr.core.data.NameColorDataBase;
 import org.mtr.core.data.Passenger;
 import org.mtr.core.data.Rail;
-import org.mtr.core.data.Vehicle;
+import org.mtr.core.data.VehicleCommon;
 import org.mtr.core.generated.operation.DynamicDataResponseSchema;
 
 import java.io.IOException;
@@ -40,7 +40,7 @@ public final class DynamicDataResponse extends DynamicDataResponseSchema {
 	}
 
 	/** Construct each replacement once. Vehicle render state survives a replacement with the same ID. */
-	public <T extends Vehicle> boolean applyVehicles(ObjectArraySet<T> vehicles, Function<VehicleUpdate, T> create, Consumer<T> dispose) {
+	public <T extends VehicleCommon> boolean applyVehicles(ObjectArraySet<T> vehicles, Function<VehicleUpdate, T> create, Consumer<T> dispose) {
 		return reconcile(vehicles, vehiclesToKeep, vehiclesToUpdate, update -> update.getVehicleFields().id, create, dispose);
 	}
 

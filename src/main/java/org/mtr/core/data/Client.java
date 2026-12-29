@@ -5,7 +5,7 @@ import it.unimi.dsi.fastutil.longs.LongAVLTreeSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
 import org.mtr.core.generated.data.ClientSchema;
-import org.mtr.core.generated.data.VehicleSchema;
+import org.mtr.core.generated.data.VehicleCommonSchema;
 import org.mtr.core.operation.DynamicDataResponse;
 import org.mtr.core.operation.PlayerPresentResponse;
 import org.mtr.core.operation.VehicleUpdate;
@@ -101,7 +101,7 @@ public class Client extends ClientSchema {
 	public void update(Vehicle vehicle, boolean needsUpdate, int pathUpdateIndex) {
 		final long vehicleId = vehicle.getId();
 		if (needsUpdate || !existingVehicleIds.contains(vehicleId)) {
-			vehicleUpdates.put(vehicleId, new VehicleUpdate(new VehicleSchema.Fields(vehicle), vehicle.vehicleExtraData.copy(pathUpdateIndex)));
+			vehicleUpdates.put(vehicleId, new VehicleUpdate(new VehicleCommonSchema.Fields(vehicle), vehicle.getVehicleExtraData().copy(pathUpdateIndex)));
 			keepVehicleIds.remove(vehicleId);
 		} else if (!vehicleUpdates.containsKey(vehicleId)) {
 			keepVehicleIds.add(vehicleId);

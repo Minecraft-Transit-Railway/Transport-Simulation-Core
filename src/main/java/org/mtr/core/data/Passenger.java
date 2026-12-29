@@ -272,7 +272,8 @@ public final class Passenger extends PassengerSchema {
 			}
 
 			// State 5b: vehicle reached target platform or missed stop or vehicle is at depot — alight and consume leg
-			if (currentVehicle.closeToDepot() || currentVehicle.vehicleExtraData.getDoorMultiplier() > 0 && (currentVehicle.vehicleExtraData.getThisPlatformId() == currentEndPlatform.getId() || currentVehicle.vehicleExtraData.getPreviousPlatformId() == currentEndPlatform.getId())) {
+			final VehicleExtraData vehicleData = currentVehicle.getVehicleExtraData();
+			if (currentVehicle.closeToDepot() || vehicleData.getDoorMultiplier() > 0 && (vehicleData.getThisPlatformId() == currentEndPlatform.getId() || vehicleData.getPreviousPlatformId() == currentEndPlatform.getId())) {
 				directions.removeFirst();
 
 				// Stay on the vehicle if the next directions is also the same
@@ -344,7 +345,7 @@ public final class Passenger extends PassengerSchema {
 		if (vehicleCarNumber >= 0) {
 			final Siding siding = sidingId == 0 ? null : simulator.sidingIdMap.get(sidingId);
 			final Vehicle vehicle = siding == null ? null : siding.getVehicleById(vehicleId);
-			final ObjectArraySet<Passenger> passengersForCar = vehicle == null ? null : Utilities.getElement(vehicle.vehicleExtraData.passengers, (int) vehicleCarNumber);
+			final ObjectArraySet<Passenger> passengersForCar = vehicle == null ? null : Utilities.getElement(vehicle.passengers, (int) vehicleCarNumber);
 			if (passengersForCar != null) {
 				passengersForCar.add(this);
 			}
@@ -362,7 +363,7 @@ public final class Passenger extends PassengerSchema {
 	void clearVehicleReferences(Simulator simulator) {
 		updateCurrentSidingAndVehicleCache(simulator);
 		if (currentVehicle != null) {
-			final ObjectArraySet<Passenger> passengersForCar = Utilities.getElement(currentVehicle.vehicleExtraData.passengers, (int) vehicleCarNumber);
+			final ObjectArraySet<Passenger> passengersForCar = Utilities.getElement(currentVehicle.passengers, (int) vehicleCarNumber);
 			if (passengersForCar != null) {
 				passengersForCar.remove(this);
 			}
@@ -662,14 +663,14 @@ public final class Passenger extends PassengerSchema {
 			return;
 		}
 
-		final int totalCarCount = currentVehicle.vehicleExtraData.immutableVehicleCars.size();
-		if (!Utilities.isBetween(car, 0, totalCarCount - 1)) {
+		final ObjectImmutableList<VehicleCar> cars = currentVehicle.getVehicleExtraData().immutableVehicleCars;
+		if (!Utilities.isBetween(car, 0, cars.size() - 1)) {
 			return;
 		}
 
 		// Try preferred car first
-		final ObjectArraySet<Passenger> passengersForCar = currentVehicle.vehicleExtraData.passengers.get(car);
-		if (passengersForCar.size() < currentVehicle.vehicleExtraData.immutableVehicleCars.get(car).getCapacity()) {
+		final ObjectArraySet<Passenger> passengersForCar = currentVehicle.passengers.get(car);
+		if (passengersForCar.size() < cars.get(car).getCapacity()) {
 			passengersForCar.add(this);
 			vehicleCarNumber = car;
 			return;
@@ -686,7 +687,7 @@ public final class Passenger extends PassengerSchema {
 	 */
 	private void alightVehicle() {
 		if (currentVehicle != null) {
-			currentVehicle.vehicleExtraData.passengers.forEach(passengersForCar -> passengersForCar.remove(this));
+			currentVehicle.passengers.forEach(passengersForCar -> passengersForCar.remove(this));
 		}
 	}
 
@@ -694,9 +695,10 @@ public final class Passenger extends PassengerSchema {
 		if (currentVehicle == null) {
 			return 0;
 		} else {
-			final long distance = Math.floorMod(getId(), Math.round(currentVehicle.vehicleExtraData.getTotalVehicleLength()));
+			final VehicleExtraData vehicleData = currentVehicle.getVehicleExtraData();
+			final long distance = Math.floorMod(getId(), Math.round(vehicleData.getTotalVehicleLength()));
 			double currentDistance = 0;
-			final ObjectImmutableList<VehicleCar> immutableVehicleCars = currentVehicle.vehicleExtraData.immutableVehicleCars;
+			final ObjectImmutableList<VehicleCar> immutableVehicleCars = vehicleData.immutableVehicleCars;
 			for (int i = 0; i < immutableVehicleCars.size(); i++) {
 				if (currentDistance >= distance) {
 					return i;

@@ -2,14 +2,14 @@ package org.mtr.core.operation;
 
 import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.VehicleExtraData;
-import org.mtr.core.generated.data.VehicleSchema;
+import org.mtr.core.generated.data.VehicleCommonSchema;
 import org.mtr.core.generated.operation.VehicleUpdateSchema;
 
 import java.io.IOException;
 
 public final class VehicleUpdate extends VehicleUpdateSchema {
 
-	public VehicleUpdate(VehicleSchema.Fields vehicle, VehicleExtraData data) {
+	public VehicleUpdate(VehicleCommonSchema.Fields vehicle, VehicleExtraData data) {
 		super(vehicle, data);
 	}
 
@@ -21,7 +21,7 @@ public final class VehicleUpdate extends VehicleUpdateSchema {
 		super(in);
 	}
 
-	public VehicleSchema.Fields getVehicleFields() {
+	public VehicleCommonSchema.Fields getVehicleFields() {
 		return vehicle;
 	}
 

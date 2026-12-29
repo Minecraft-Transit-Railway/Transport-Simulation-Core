@@ -23,7 +23,7 @@ public class Lift extends LiftSchema implements Utilities {
 
 	private static final float MAX_SPEED = 10F / MILLIS_PER_SECOND; // 10 m/s
 	private static final int DOOR_OPEN_TIME = 2000;
-	private static final int DOOR_MOVE_TIME = Vehicle.DOOR_MOVE_TIME / 2;
+	private static final int DOOR_MOVE_TIME = VehicleCommon.DOOR_MOVE_TIME / 2;
 	private static final int DOOR_DELAY = 500;
 	private static final int STOPPING_TIME = DOOR_MOVE_TIME * 2 + DOOR_OPEN_TIME + DOOR_DELAY;
 

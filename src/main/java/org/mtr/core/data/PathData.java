@@ -115,15 +115,15 @@ public class PathData extends PathDataSchema implements ConditionalList {
 		return endPosition.getY() < startPosition.getY();
 	}
 
-	public Vehicle.PositionAndTiltAngle getPositionAndTiltAngle(Data data, double rawValue) {
+	public VehicleCommon.PositionAndTiltAngle getPositionAndTiltAngle(Data data, double rawValue) {
 		writePathCache(data);
 
 		if (rail != null && rail.railMath.isValid()) {
-			return new Vehicle.PositionAndTiltAngle(rail.railMath.getPosition(rawValue, reversePositions), rail.railMath.getTiltAngle(rawValue, reversePositions));
+			return new VehicleCommon.PositionAndTiltAngle(rail.railMath.getPosition(rawValue, reversePositions), rail.railMath.getTiltAngle(rawValue, reversePositions));
 		} else {
 			// TODO better positioning when vehicle is moving too quickly
 			final double ratio = Utilities.clampSafe(rawValue / getRailLength(), 0, 1);
-			return new Vehicle.PositionAndTiltAngle(new Vector(
+			return new VehicleCommon.PositionAndTiltAngle(new Vector(
 				startPosition.getX() + ratio * (endPosition.getX() - startPosition.getX()) + 0.5,
 				startPosition.getY() + ratio * (endPosition.getY() - startPosition.getY()),
 				startPosition.getZ() + ratio * (endPosition.getZ() - startPosition.getZ()) + 0.5
