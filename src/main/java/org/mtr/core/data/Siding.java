@@ -83,6 +83,15 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	@Override
+	public boolean applyRequestFields(Request request) {
+		if (!super.applyRequestFields(request)) {
+			return false;
+		}
+		clearIdleVehicles();
+		return true;
+	}
+
+	@Override
 	@Nullable
 	public Depot getArea() {
 		return (Depot) super.getArea();

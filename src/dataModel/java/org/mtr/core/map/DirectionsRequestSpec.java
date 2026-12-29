@@ -2,8 +2,12 @@ package org.mtr.core.map;
 
 import org.mtr.core.generator.javadsl.Final;
 import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.GenerateJsonCodec;
+import org.mtr.core.generator.javadsl.ManualDecodeConstruction;
 
 @Generate
+@GenerateJsonCodec(GenerateJsonCodec.Direction.READ)
+@ManualDecodeConstruction
 public class DirectionsRequestSpec {
 
 	long startPositionX;

@@ -2,10 +2,12 @@ package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Rail;
 import org.mtr.core.generated.operation.BlockRailsSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class BlockRails extends BlockRailsSchema {
 
@@ -14,9 +16,12 @@ public final class BlockRails extends BlockRailsSchema {
 		signalColors.forEach(this.signalColors::add);
 	}
 
-	public BlockRails(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public BlockRails(Fields fields) {
+		super(fields);
+	}
+
+	public BlockRails(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public void blockRails(Simulator simulator) {

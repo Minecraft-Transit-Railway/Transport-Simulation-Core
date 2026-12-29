@@ -9,7 +9,6 @@ import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.*;
 import org.mtr.core.directions.DirectionsFinder;
-import org.mtr.core.serializer.SerializedDataBase;
 import org.mtr.core.serializer.SerializedDataBaseWithId;
 import org.mtr.core.servlet.MessageQueue;
 import org.mtr.core.servlet.OperationProcessor;
@@ -112,7 +111,7 @@ public class Simulator extends Data implements Utilities {
 	private final MessageQueue<Runnable> queuedRuns = new MessageQueue<>();
 	private final ObjectImmutableList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> vehiclePositions;
 	private final Object2LongOpenHashMap<UUID> ridingVehicleIds = new Object2LongOpenHashMap<>();
-	private final MessageQueue<QueueObject<SerializedDataBase>> messageQueueC2S = new MessageQueue<>();
+	private final MessageQueue<QueueObject<?>> messageQueueC2S = new MessageQueue<>();
 	private final MessageQueue<QueueObject<?>> messageQueueS2C = new MessageQueue<>();
 	private final LongOpenHashSet jammedRouteIds = new LongOpenHashSet();
 	private final LongOpenHashSet previouslyJammedRouteIds = new LongOpenHashSet();
@@ -404,7 +403,7 @@ public class Simulator extends Data implements Utilities {
 	/**
 	 * Enqueue a client-to-server message; processed during the next tick.
 	 */
-	public void sendMessageC2S(QueueObject<SerializedDataBase> queueObject) {
+	public void sendMessageC2S(QueueObject<?> queueObject) {
 		messageQueueC2S.put(queueObject);
 	}
 

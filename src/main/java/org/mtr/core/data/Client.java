@@ -27,7 +27,7 @@ public class Client extends ClientSchema {
 
 	private final LongAVLTreeSet existingLiftIds = new LongAVLTreeSet();
 	private final LongAVLTreeSet keepLiftIds = new LongAVLTreeSet();
-	private final Long2ObjectAVLTreeMap<Lift> liftUpdates = new Long2ObjectAVLTreeMap<>();
+	private final Long2ObjectAVLTreeMap<Lift.Fields> liftUpdates = new Long2ObjectAVLTreeMap<>();
 
 	private final ObjectAVLTreeSet<String> existingRailIds = new ObjectAVLTreeSet<>();
 	private final ObjectAVLTreeSet<String> keepRailIds = new ObjectAVLTreeSet<>();
@@ -35,7 +35,7 @@ public class Client extends ClientSchema {
 
 	private final LongAVLTreeSet existingPassengerIds = new LongAVLTreeSet();
 	private final LongAVLTreeSet keepPassengerIds = new LongAVLTreeSet();
-	private final Long2ObjectAVLTreeMap<Passenger> passengerUpdates = new Long2ObjectAVLTreeMap<>();
+	private final Long2ObjectAVLTreeMap<Passenger.Fields> passengerUpdates = new Long2ObjectAVLTreeMap<>();
 
 	/**
 	 * Create a new client with the given unique identifier.
@@ -117,7 +117,7 @@ public class Client extends ClientSchema {
 	public void update(Lift lift, boolean needsUpdate) {
 		final long liftId = lift.getId();
 		if (needsUpdate || !existingLiftIds.contains(liftId)) {
-			liftUpdates.put(liftId, lift);
+			liftUpdates.put(liftId, lift.snapshot());
 			keepLiftIds.remove(liftId);
 		} else if (!liftUpdates.containsKey(liftId)) {
 			keepLiftIds.add(liftId);
@@ -151,7 +151,7 @@ public class Client extends ClientSchema {
 	public void update(Passenger passenger, boolean needsUpdate) {
 		final long passengerId = passenger.getId();
 		if (needsUpdate || !existingPassengerIds.contains(passengerId)) {
-			passengerUpdates.put(passengerId, passenger);
+			passengerUpdates.put(passengerId, passenger.snapshot());
 			keepPassengerIds.remove(passengerId);
 		} else if (!passengerUpdates.containsKey(passengerId)) {
 			keepPassengerIds.add(passengerId);

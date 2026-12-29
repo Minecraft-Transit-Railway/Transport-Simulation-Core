@@ -2,11 +2,12 @@ package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.longs.LongAVLTreeSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.*;
 import org.mtr.core.generated.operation.DataRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
+import java.io.IOException;
 import java.util.UUID;
 
 public final class DataRequest extends DataRequestSchema {
@@ -18,9 +19,13 @@ public final class DataRequest extends DataRequestSchema {
 		this.uuid = uuid;
 	}
 
-	public DataRequest(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public DataRequest(Fields fields) {
+		super(fields);
+		uuid = UUID.fromString(clientId);
+	}
+
+	public DataRequest(MessageUnpacker in) throws IOException {
+		super(in);
 		uuid = UUID.fromString(clientId);
 	}
 

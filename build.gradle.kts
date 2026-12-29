@@ -103,9 +103,15 @@ fun GenerateModels.configureCoreModels() {
 	modelClasspath.from(dataModel.compileClasspath)
 	rootPackage.set("org.mtr.core")
 	additionalRootPackages.add("org.mtr.legacy")
-	c2sEntries.add("org.mtr.core.operation.UpdateDataRequest")
-	s2cEntries.addAll(listOf("DataResponse", "ListDataResponse", "UpdateDataResponse", "NearbyAreasResponse", "DynamicDataResponse")
-		.map { "org.mtr.core.operation.$it" })
+	c2sEntries.addAll(listOf(
+		"DataRequest", "UpdateDataRequest", "DeleteDataRequest", "ListDataRequest",
+		"DepotOperationByIds", "BlockRails", "PressLift", "UpdateVehicleRidingEntities",
+		"NearbyAreasRequest", "RailsRequest", "ArrivalsRequest", "SetTime", "DepotOperationByName"
+	).map { "org.mtr.core.operation.$it" })
+	s2cEntries.addAll(listOf(
+		"DataResponse", "UpdateDataResponse", "DeleteDataResponse", "ListDataResponse",
+		"NearbyAreasResponse", "RailsResponse", "ArrivalsResponse", "DynamicDataResponse"
+	).map { "org.mtr.core.operation.$it" })
 }
 tasks.register<GenerateModels>("planModels") {
 	configureCoreModels()
@@ -136,6 +142,8 @@ tasks {
 
 	shadowJar {
 		archiveClassifier.set("")
+		// The minimized runtime omits Log4j's processors. Do not advertise them to downstream javac.
+		exclude("META-INF/services/javax.annotation.processing.Processor")
 		mergeServiceFiles()
 		transform(Log4j2PluginsCacheFileTransformer())
 		minimize {
@@ -203,6 +211,7 @@ tasks {
 
 	val setupWebserverTask = register("setupWebserver") {
 		description = "Setup webserver"
+		inputs.files(fileTree("website/dist/website/browser"))
 		outputs.file("src/main/java/org/mtr/core/generated/WebserverResources.java")
 
 		doLast {

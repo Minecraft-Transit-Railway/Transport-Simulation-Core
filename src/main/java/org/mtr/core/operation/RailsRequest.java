@@ -1,9 +1,11 @@
 package org.mtr.core.operation;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Rail;
 import org.mtr.core.generated.operation.RailsRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class RailsRequest extends RailsRequestSchema {
 
@@ -11,9 +13,12 @@ public final class RailsRequest extends RailsRequestSchema {
 		super();
 	}
 
-	public RailsRequest(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public RailsRequest(Fields fields) {
+		super(fields);
+	}
+
+	public RailsRequest(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public RailsResponse query(Simulator simulator) {

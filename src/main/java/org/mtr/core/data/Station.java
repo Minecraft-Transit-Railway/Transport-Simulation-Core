@@ -40,6 +40,11 @@ public final class Station extends StationSchema {
 		super(in, data);
 	}
 
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
+	}
+
 	public long getZone1() {
 		return zone1;
 	}

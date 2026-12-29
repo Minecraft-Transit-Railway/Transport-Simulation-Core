@@ -36,6 +36,11 @@ public final class Route extends RouteSchema {
 	}
 
 	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
+	}
+
+	@Override
 	public boolean isValid() {
 		return !name.isEmpty();
 	}

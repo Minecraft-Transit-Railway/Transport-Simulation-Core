@@ -4,9 +4,11 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Final;
 import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.GenerateJsonCodec;
 import org.mtr.core.generator.javadsl.Range;
 
 @Generate
+@GenerateJsonCodec(GenerateJsonCodec.Direction.READ)
 public class ArrivalsRequestSpec {
 
 	LongArrayList platformIds;

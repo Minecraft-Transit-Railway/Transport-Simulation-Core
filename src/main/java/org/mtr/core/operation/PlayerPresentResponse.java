@@ -21,9 +21,6 @@ public class PlayerPresentResponse extends PlayerPresentResponseSchema {
 		super(playerDimension);
 	}
 
-	/**
-	 * Deserialisation constructor used by the wire layer.
-	 */
 	public PlayerPresentResponse(Fields fields) {
 		super(fields);
 	}

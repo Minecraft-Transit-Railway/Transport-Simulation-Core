@@ -62,7 +62,8 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 
 	public VehicleExtraData copy(int pathUpdateIndex) {
 		final Fields copy = new Fields(this);
-		// Path contents are immutable for this update. The simulator can still change its lists.
+		// Isolate list membership. PathData (including its speed cache) and interchange entries
+		// are still shared with the simulator until the update has been encoded.
 		copy.path = new ObjectArrayList<>();
 		copy.vehicleCars = new ObjectArrayList<>(vehicleCars);
 		copy.ridingEntities = new ObjectArrayList<>(ridingEntities);

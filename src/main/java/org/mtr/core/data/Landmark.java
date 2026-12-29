@@ -89,6 +89,11 @@ public final class Landmark extends LandmarkCommon {
 		super(fields, data);
 	}
 
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
+	}
+
 	/**
 	 * Advance the landmark's visitor simulation by one tick: snapshot the current visitor count
 	 * into the "old" buffer (used by {@link #reserveVisit} for density checks) and reset the

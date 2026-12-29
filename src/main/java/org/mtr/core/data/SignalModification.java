@@ -1,7 +1,7 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.jspecify.annotations.Nullable;
 import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.SignalModificationSchema;
 
@@ -36,12 +36,13 @@ public final class SignalModification extends SignalModificationSchema {
 		return position2;
 	}
 
-	public void applyModificationToRail(Data data, ObjectArrayList<Rail> railsToUpdate) {
+	@Nullable
+	public Rail applyModificationToRail(Data data) {
 		final Rail rail = data.railIdMap.get(getHexId());
 		if (rail != null) {
 			rail.applyModification(this);
-			railsToUpdate.add(rail);
 		}
+		return rail;
 	}
 
 	public void putColorToAdd(int color) {

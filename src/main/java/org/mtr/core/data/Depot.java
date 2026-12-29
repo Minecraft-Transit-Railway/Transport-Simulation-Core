@@ -62,6 +62,11 @@ public final class Depot extends DepotSchema implements Utilities {
 		super(fields, data);
 	}
 
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
+	}
+
 	public ObjectArrayList<PathData> getPath() {
 		return path;
 	}

@@ -6,12 +6,13 @@ import it.unimi.dsi.fastutil.longs.LongImmutableList;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.extern.log4j.Log4j2;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Platform;
 import org.mtr.core.data.Station;
 import org.mtr.core.generated.operation.ArrivalsRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
+import java.io.IOException;
 import java.util.Collections;
 
 /**
@@ -33,12 +34,12 @@ public final class ArrivalsRequest extends ArrivalsRequestSchema {
 		this.platformIds.addAll(platformIds);
 	}
 
-	/**
-	 * Deserialisation constructor used by the wire layer.
-	 */
-	public ArrivalsRequest(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public ArrivalsRequest(Fields fields) {
+		super(fields);
+	}
+
+	public ArrivalsRequest(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	/**

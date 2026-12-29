@@ -7,7 +7,6 @@ import org.mtr.core.data.*;
 import org.mtr.core.data.Client;
 import org.mtr.core.data.Station;
 import org.mtr.core.generated.map.DirectionsRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
 import java.util.Arrays;
@@ -48,12 +47,8 @@ public final class DirectionsRequest extends DirectionsRequestSchema {
 		this.callback2 = callback2;
 	}
 
-	/**
-	 * Deserialisation constructor used by the wire layer.
-	 */
-	public DirectionsRequest(ReaderBase readerBase, @Nullable Consumer<DirectionsResponse> callback1, @Nullable Consumer<ObjectArrayList<PassengerDirection>> callback2) {
-		super(readerBase);
-		updateData(readerBase);
+	public DirectionsRequest(Fields fields, @Nullable Consumer<DirectionsResponse> callback1, @Nullable Consumer<ObjectArrayList<PassengerDirection>> callback2) {
+		super(fields);
 		this.callback1 = callback1;
 		this.callback2 = callback2;
 	}

@@ -3,7 +3,6 @@ package org.mtr.core.oba;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.Trip;
 import org.mtr.core.generated.oba.TripStatusSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 
 public final class TripStatus extends TripStatusSchema implements Utilities {
@@ -48,13 +47,4 @@ public final class TripStatus extends TripStatusSchema implements Utilities {
 		this.frequency = frequency;
 	}
 
-	public TripStatus(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
-	}
-
-	@Override
-	protected @Nullable Frequency getDefaultFrequency() {
-		return null;
-	}
 }

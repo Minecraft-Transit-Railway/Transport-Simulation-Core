@@ -1,10 +1,8 @@
 package org.mtr.core.data;
 
-import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mtr.core.serializer.JsonReader;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
@@ -103,7 +101,7 @@ public final class PassengerTests {
 		vehicleCars.add(new VehicleCar("car_2", 10, 2, 100, 0, 5, 0.5, 0.5));
 		vehicleCars.add(new VehicleCar("car_3", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
@@ -122,7 +120,7 @@ public final class PassengerTests {
 		final ObjectArrayList<VehicleCar> vehicleCars = new ObjectArrayList<>();
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData original = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
@@ -140,7 +138,7 @@ public final class PassengerTests {
 		final ObjectArrayList<VehicleCar> vehicleCars = new ObjectArrayList<>();
 		vehicleCars.add(new VehicleCar("car_0", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
@@ -162,7 +160,7 @@ public final class PassengerTests {
 		vehicleCars.add(new VehicleCar("car_0", 10, 2, 100, 0, 5, 0.5, 0.5));
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);

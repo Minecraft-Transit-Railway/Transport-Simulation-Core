@@ -1,8 +1,10 @@
 package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.operation.ArrivalsResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public final class ArrivalsResponse extends ArrivalsResponseSchema {
 
@@ -10,9 +12,12 @@ public final class ArrivalsResponse extends ArrivalsResponseSchema {
 		super(currentTime);
 	}
 
-	public ArrivalsResponse(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public ArrivalsResponse(Fields fields) {
+		super(fields);
+	}
+
+	public ArrivalsResponse(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public long getCurrentTime() {

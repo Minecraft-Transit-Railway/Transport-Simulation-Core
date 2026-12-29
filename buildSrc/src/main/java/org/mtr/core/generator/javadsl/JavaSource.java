@@ -14,6 +14,13 @@ final class JavaSource {
 		indent++;
 	}
 
+	void javadoc(String... lines) {
+		source.append('\n');
+		line("/**");
+		for (final String text : lines) line(" * " + text);
+		line(" */");
+	}
+
 	void member(String header) {
 		source.append('\n');
 		open(header);

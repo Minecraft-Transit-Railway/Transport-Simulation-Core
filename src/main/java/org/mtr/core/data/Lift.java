@@ -3,14 +3,14 @@ package org.mtr.core.data;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
-import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.LiftSchema;
+import org.mtr.core.operation.LiftCustomizationRequest;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
 
-import java.io.IOException;
+import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -37,15 +37,18 @@ public class Lift extends LiftSchema implements Utilities {
 		needsUpdate = true;
 	}
 
-	public Lift(MessageUnpacker in, Data data) throws IOException {
-		super(in, data);
-		setDistances();
-		needsUpdate = true;
-	}
-
 	@Override
 	public boolean isValid() {
 		return !floors.isEmpty();
+	}
+
+	/** Capture on the simulation thread before queuing an update. The list elements have immutable network fields. */
+	public Fields snapshot() {
+		final Fields fields = new Fields(this);
+		fields.floors = new ObjectArrayList<>(floors);
+		fields.instructions = new ObjectArrayList<>(instructions);
+		fields.ridingEntities = new ObjectArrayList<>(ridingEntities);
+		return fields;
 	}
 
 	public void tick(long millisElapsed) {
@@ -193,7 +196,7 @@ public class Lift extends LiftSchema implements Utilities {
 
 	public Vector getPosition(BiFunction<Position, Position, ObjectArrayList<Vector>> trackProvider) {
 		return currentFloorCallback((percentage, index) -> {
-			final ObjectArrayList<Vector> trackPositions = trackProvider.apply(floors.get(index - 1).getPosition(), floors.get(index).getPosition());
+			final ObjectArrayList<Vector> trackPositions = trackProvider.apply(floors.get(index - 1).position(), floors.get(index).position());
 			final double progress = percentage * (trackPositions.size() - 1);
 			final int trackIndex = (int) Math.floor(progress);
 			final double trackPercentage = progress - trackIndex;
@@ -242,7 +245,7 @@ public class Lift extends LiftSchema implements Utilities {
 	}
 
 	public LiftFloor getCurrentFloor() {
-		return currentFloorCallback((percentage, index) -> floors.get(index - (percentage < 0.5 ? 1 : 0)), new LiftFloor(new Position(0, 0, 0)));
+		return currentFloorCallback((percentage, index) -> floors.get(index - (percentage < 0.5 ? 1 : 0)), LiftFloor.DEFAULT);
 	}
 
 	public LiftDirection getDirection() {
@@ -251,6 +254,14 @@ public class Lift extends LiftSchema implements Utilities {
 		} else {
 			return LiftDirection.fromDifference(getProgress(instructions.getFirst().getFloor()) - railProgress);
 		}
+	}
+
+	public void applyCustomization(LiftCustomizationRequest request) {
+		setDimensions(request.height(), request.width(), request.depth(), request.offsetX(), request.offsetY(), request.offsetZ());
+		setIsDoubleSided(request.isDoubleSided());
+		setStyle(request.style());
+		setAngle(request.angle());
+		needsUpdate = true;
 	}
 
 	public void setDimensions(double height, double width, double depth, double offsetX, double offsetY, double offsetZ) {
@@ -274,7 +285,7 @@ public class Lift extends LiftSchema implements Utilities {
 		this.angle = angle;
 	}
 
-	public void setFloors(ObjectArrayList<LiftFloor> liftFloors) {
+	public void setFloors(List<LiftFloor> liftFloors) {
 		floors.clear();
 		floors.addAll(liftFloors);
 		instructions.clear();
@@ -282,31 +293,17 @@ public class Lift extends LiftSchema implements Utilities {
 		needsUpdate = true;
 	}
 
-	public void setFloors(Lift lift) {
-		if (lift != this) {
-			setFloors(lift.floors);
-		}
-	}
-
 	public int getFloorIndex(Position position) {
 		for (int i = 0; i < floors.size(); i++) {
-			if (position.equals(floors.get(i).getPosition())) {
+			if (position.equals(floors.get(i).position())) {
 				return i;
 			}
 		}
 		return -1;
 	}
 
-	public boolean overlappingFloors(Lift lift) {
-		return lift.floors.stream().anyMatch(liftFloor -> getFloorIndex(liftFloor.getPosition()) >= 0);
-	}
-
-	public void updateFloor(LiftFloor liftFloor) {
-		floors.forEach(currentFloor -> {
-			if (currentFloor.getPosition().equals(liftFloor.getPosition())) {
-				currentFloor.setNumberAndDescription(liftFloor.getNumber(), liftFloor.getDescription());
-			}
-		});
+	public boolean overlappingFloors(List<LiftFloor> otherFloors) {
+		return otherFloors.stream().anyMatch(liftFloor -> getFloorIndex(liftFloor.position()) >= 0);
 	}
 
 	private void setDistances() {
@@ -320,7 +317,7 @@ public class Lift extends LiftSchema implements Utilities {
 		long distance = 0;
 
 		for (int i = 0; i < floors.size(); i++) {
-			final Position position = floors.get(i).getPosition();
+			final Position position = floors.get(i).position();
 			minX = Math.min(minX, position.getX());
 			maxX = Math.max(maxX, position.getX());
 			minY = Math.min(minY, position.getY());
@@ -331,7 +328,7 @@ public class Lift extends LiftSchema implements Utilities {
 			if (i == 0) {
 				distances.add(0);
 			} else {
-				distance += position.manhattanDistance(floors.get(i - 1).getPosition());
+				distance += position.manhattanDistance(floors.get(i - 1).position());
 				distances.add(distance);
 			}
 		}

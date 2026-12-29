@@ -55,6 +55,11 @@ public final class Home extends HomeSchema {
 		super(fields, data);
 	}
 
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
+	}
+
 	/**
 	 * Advance this home's passenger simulation by one tick. The passenger count is converged
 	 * towards the configured {@link #population} (at most

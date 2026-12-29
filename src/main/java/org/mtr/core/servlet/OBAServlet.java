@@ -4,7 +4,6 @@ import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import org.jspecify.annotations.Nullable;
-import org.mtr.core.serializer.JsonReader;
 import org.mtr.core.simulation.Simulator;
 
 import java.util.function.Consumer;
@@ -16,7 +15,7 @@ public final class OBAServlet extends ServletBase {
 	}
 
 	@Override
-	public void getContent(String endpoint, String data, Object2ObjectAVLTreeMap<String, String> parameters, JsonReader jsonReader, Simulator simulator, Consumer<@Nullable JsonObject> sendResponse) {
+	public void getContent(String endpoint, String data, Object2ObjectAVLTreeMap<String, String> parameters, JsonObject body, Simulator simulator, Consumer<@Nullable JsonObject> sendResponse) {
 		final OBAResponse obaResponse = new OBAResponse(data, parameters, simulator.getCurrentMillis(), simulator);
 		switch (endpoint) {
 			// --- Implemented endpoints ---

@@ -1,14 +1,8 @@
 package org.mtr.core.map;
 
 import org.mtr.core.generated.map.ClientSchema;
-import org.mtr.core.serializer.ReaderBase;
 
 public final class Client extends ClientSchema {
-
-	public Client(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
-	}
 
 	public Client(String id, String name, long x, long z, String stationId) {
 		super(id, name, x, z, stationId, "", "", "");

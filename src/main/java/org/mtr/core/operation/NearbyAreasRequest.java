@@ -1,10 +1,12 @@
 package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.AreaBase;
 import org.mtr.core.data.Position;
 import org.mtr.core.generated.operation.NearbyAreasRequestSchema;
-import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class NearbyAreasRequest extends NearbyAreasRequestSchema {
 
@@ -16,7 +18,11 @@ public final class NearbyAreasRequest extends NearbyAreasRequestSchema {
 		super(fields);
 	}
 
-	public NearbyAreasResponse query(Simulator simulator, ObjectArraySet<? extends AreaBase> areaSet) {
+	public NearbyAreasRequest(MessageUnpacker in) throws IOException {
+		super(in);
+	}
+
+	public NearbyAreasResponse query(ObjectArraySet<? extends AreaBase> areaSet) {
 		final NearbyAreasResponse nearbyAreasResponse = new NearbyAreasResponse();
 		areaSet.forEach(area -> {
 			if (area.inArea(position, radius)) {

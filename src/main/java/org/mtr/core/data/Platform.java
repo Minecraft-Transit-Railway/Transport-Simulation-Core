@@ -45,6 +45,11 @@ public final class Platform extends PlatformSchema {
 		super(in, data);
 	}
 
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
+	}
+
 	public void setDwellTime(long dwellTime) {
 		this.dwellTime = dwellTime;
 	}

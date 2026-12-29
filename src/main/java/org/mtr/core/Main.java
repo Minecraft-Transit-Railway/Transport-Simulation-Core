@@ -6,7 +6,6 @@ import org.eclipse.jetty.servlet.ServletHolder;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.Depot;
 import org.mtr.core.generated.WebserverResources;
-import org.mtr.core.serializer.SerializedDataBase;
 import org.mtr.core.servlet.*;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
@@ -137,11 +136,14 @@ public class Main {
 
 	/**
 	 * Forward a client-to-server message into one or all simulators.
+	 * A single recipient takes ownership of mutable input. Broadcasts share one payload and
+	 * callback between simulator threads. The payload must stay read-only, including its nested
+	 * values, and the callback must support a call from each recipient.
 	 *
 	 * @param worldIndex  0-based dimension index, or {@code null} to broadcast to every simulator
 	 * @param queueObject opaque message payload, dispatched onto the target simulator's thread
 	 */
-	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject<SerializedDataBase> queueObject) {
+	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject<?> queueObject) {
 		if (worldIndex == null) {
 			simulators.forEach(simulator -> simulator.sendMessageC2S(queueObject));
 		} else if (worldIndex >= 0 && worldIndex < simulators.size()) {

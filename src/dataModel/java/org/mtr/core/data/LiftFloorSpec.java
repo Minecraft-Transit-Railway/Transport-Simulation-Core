@@ -8,7 +8,7 @@ public class LiftFloorSpec {
 
 	@Final Position position;
 
-	String number;
+	@Final String number;
 
-	String description;
+	@Final String description;
 }

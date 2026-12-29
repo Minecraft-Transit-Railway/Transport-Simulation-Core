@@ -7,7 +7,6 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.jspecify.annotations.Nullable;
 import org.msgpack.core.MessageUnpacker;
-import org.mtr.core.data.Data;
 import org.mtr.core.data.Lift;
 import org.mtr.core.data.NameColorDataBase;
 import org.mtr.core.data.Passenger;
@@ -35,8 +34,8 @@ public final class DynamicDataResponse extends DynamicDataResponseSchema {
 		uuid = UUID.fromString(clientId);
 	}
 
-	public DynamicDataResponse(MessageUnpacker in, Data data) throws IOException {
-		super(in, data);
+	public DynamicDataResponse(MessageUnpacker in) throws IOException {
+		super(in);
 		uuid = UUID.fromString(clientId);
 	}
 
@@ -45,12 +44,12 @@ public final class DynamicDataResponse extends DynamicDataResponseSchema {
 		return reconcile(vehicles, vehiclesToKeep, vehiclesToUpdate, update -> update.getVehicleFields().id, create, dispose);
 	}
 
-	public boolean applyLifts(ObjectArraySet<Lift> lifts) {
-		return reconcile(lifts, liftsToKeep, liftsToUpdate, Lift::getId, Function.identity(), null);
+	public boolean applyLifts(ObjectArraySet<Lift> lifts, Function<Lift.Fields, Lift> create) {
+		return reconcile(lifts, liftsToKeep, liftsToUpdate, fields -> fields.id, create, null);
 	}
 
-	public boolean applyPassengers(ObjectArraySet<Passenger> passengers) {
-		return reconcile(passengers, passengersToKeep, passengersToUpdate, Passenger::getId, Function.identity(), null);
+	public boolean applyPassengers(ObjectArraySet<Passenger> passengers, Function<Passenger.Fields, Passenger> create) {
+		return reconcile(passengers, passengersToKeep, passengersToUpdate, fields -> fields.id, create, null);
 	}
 
 	private static <T extends NameColorDataBase, U> boolean reconcile(
@@ -90,16 +89,16 @@ public final class DynamicDataResponse extends DynamicDataResponseSchema {
 		vehiclesToKeep.add(vehicleId);
 	}
 
-	public void addLiftToUpdate(Lift lift) {
-		liftsToUpdate.add(lift);
+	public void addLiftToUpdate(Lift.Fields fields) {
+		liftsToUpdate.add(fields);
 	}
 
 	public void addLiftToKeep(long liftId) {
 		liftsToKeep.add(liftId);
 	}
 
-	public void addPassengerToUpdate(Passenger passenger) {
-		passengersToUpdate.add(passenger);
+	public void addPassengerToUpdate(Passenger.Fields fields) {
+		passengersToUpdate.add(fields);
 	}
 
 	public void addPassengerToKeep(long passengerId) {

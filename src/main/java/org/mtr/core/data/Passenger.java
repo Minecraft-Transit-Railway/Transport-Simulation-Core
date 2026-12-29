@@ -6,14 +6,12 @@ import it.unimi.dsi.fastutil.objects.ObjectBooleanImmutablePair;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
-import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.directions.DirectionsFinder;
 import org.mtr.core.generated.data.PassengerSchema;
 import org.mtr.core.map.DirectionsRequest;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
-import java.io.IOException;
 import java.util.Random;
 
 /**
@@ -119,8 +117,11 @@ public final class Passenger extends PassengerSchema {
 		super(fields, data);
 	}
 
-	public Passenger(MessageUnpacker in, Data data) throws IOException {
-		super(in, data);
+	/** Keep the queued itinerary stable while the simulator consumes or replans its legs. */
+	public Fields snapshot() {
+		final Fields fields = new Fields(this);
+		fields.directions = new ObjectArrayList<>(directions);
+		return fields;
 	}
 
 	@Override

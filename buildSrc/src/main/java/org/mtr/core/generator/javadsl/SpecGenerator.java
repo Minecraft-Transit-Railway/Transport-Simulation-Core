@@ -247,9 +247,7 @@ public final class SpecGenerator {
 			}
 			fields.add(field);
 		}
-		if (fields.isEmpty() && parent == null) {
-			throw error(trees, type, "No instance fields");
-		}
+		// Empty requests have a real wire layout: a zero-length MessagePack array.
 		final String target = target(type, packageName + "." + specName.substring(0, specName.length() - 4), false);
 		final Model model = new Model(type, target, target(type, target, true), packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Schema", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
 		models.put(type, model);

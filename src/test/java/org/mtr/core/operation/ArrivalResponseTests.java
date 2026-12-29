@@ -1,10 +1,8 @@
 package org.mtr.core.operation;
 
 import org.mtr.core.data.*;
-import org.mtr.core.serializer.JsonReader;
 import org.mtr.core.simulation.Simulator;
 
-import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +19,7 @@ public final class ArrivalResponseTests {
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);

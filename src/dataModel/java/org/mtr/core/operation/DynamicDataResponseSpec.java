@@ -6,6 +6,7 @@ import org.mtr.core.data.Lift;
 import org.mtr.core.data.Passenger;
 import org.mtr.core.generator.javadsl.Final;
 import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.UseFields;
 
 @Generate
 public class DynamicDataResponseSpec {
@@ -16,11 +17,11 @@ public class DynamicDataResponseSpec {
 
 	LongArrayList vehiclesToKeep;
 
-	ObjectArrayList<Lift> liftsToUpdate;
+	ObjectArrayList<@UseFields Lift> liftsToUpdate;
 
 	LongArrayList liftsToKeep;
 
-	ObjectArrayList<Passenger> passengersToUpdate;
+	ObjectArrayList<@UseFields Passenger> passengersToUpdate;
 
 	LongArrayList passengersToKeep;
 

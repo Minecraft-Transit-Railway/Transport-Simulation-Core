@@ -166,6 +166,17 @@ public final class Rail extends RailSchema {
 		stylesMigratedLegacy = true;
 	}
 
+	public Rail(Request request) {
+		this(
+			request.position1(), request.angle1(), request.position2(), request.angle2(),
+			request.shape(), request.verticalRadius(), request.tiltPoints(),
+			request.tiltAngleDegrees1(), request.tiltAngleDistance1a(), request.tiltAngleDegrees1a(), request.tiltAngleDegrees1b(), request.tiltAngleDistance1b(),
+			request.tiltAngleDegreesMiddle(), request.tiltAngleDistance2b(), request.tiltAngleDegrees2b(), request.tiltAngleDegrees2a(), request.tiltAngleDistance2a(), request.tiltAngleDegrees2(),
+			request.styles(), request.speedLimit1(), request.speedLimit2(),
+			request.isPlatform(), request.isSiding(), request.canAccelerate(), request.canTurnBack(), request.canConnectRemotely(), request.canHaveSignal(), request.transportMode()
+		);
+	}
+
 	public Rail(Fields fields) {
 		super(fields);
 	}
@@ -401,6 +412,17 @@ public final class Rail extends RailSchema {
 		return returnSet;
 	}
 
+	/** Publish both indexes immediately so later edits in the same batch see the replacement. */
+	public void replace(Data data) {
+		final Rail previous = data.railIdMap.put(getHexId(), this);
+		if (previous != null && previous != this) {
+			copySignalColors(previous);
+			data.rails.remove(previous);
+		}
+		data.rails.add(this);
+		writePositionsToRailCache(data.positionsToRail);
+	}
+
 	public void copySignalColors(Rail rail) {
 		signalColors.clear();
 		signalColors.addAll(rail.signalColors);
@@ -506,8 +528,7 @@ public final class Rail extends RailSchema {
 		rails.forEach(rail -> {
 			final Rail updatedRail = getUpdatedRailTiltAngles(rail, hexId, position, angle, tiltAngleDegrees);
 			if (updatedRail != null) {
-				data.rails.remove(rail);
-				data.rails.add(updatedRail);
+				updatedRail.replace(data);
 				railsToUpdate.add(updatedRail);
 			}
 		});

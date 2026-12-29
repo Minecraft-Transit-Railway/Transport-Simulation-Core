@@ -1,191 +1,189 @@
 package org.mtr.core.operation;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.*;
+import org.mtr.core.generated.data.NameColorDataBaseSchema;
 import org.mtr.core.generated.operation.UpdateDataRequestSchema;
-import org.mtr.core.serializer.JsonReader;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.core.serializer.SerializedDataBase;
-import org.mtr.core.tool.Utilities;
+import org.mtr.core.simulation.Simulator;
 
+import java.io.IOException;
+import java.util.LinkedHashSet;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
+import java.util.function.ToLongFunction;
+
+/** Shallow edit projections. Encode on the source thread before handing the packet to another thread. */
 public final class UpdateDataRequest extends UpdateDataRequestSchema {
 
-	private final Data data;
-
-	public UpdateDataRequest(Data data) {
-		this.data = data;
+	public UpdateDataRequest() {
 	}
 
-	public UpdateDataRequest(ReaderBase readerBase, Data data) {
-		super(readerBase);
-		this.data = data;
-		updateData(readerBase);
+	public UpdateDataRequest(Fields fields) {
+		super(fields);
 	}
 
-	@Override
-	protected Data stationsDataParameter() {
-		return data;
+	public UpdateDataRequest(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
-	@Override
-	protected Data platformsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data sidingsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data routesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data depotsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data liftsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data homesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data landmarksDataParameter() {
-		return data;
-	}
-
-	public UpdateDataRequest addStation(Station station) {
-		stations.add(station);
+	public UpdateDataRequest addStation(Station value) {
+		stations.add(new Station.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addPlatform(Platform platform) {
-		platforms.add(platform);
+	public UpdateDataRequest addPlatform(Platform value) {
+		platforms.add(new Platform.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addSiding(Siding siding) {
-		sidings.add(siding);
+	public UpdateDataRequest addSiding(SidingCommon value) {
+		sidings.add(new SidingCommon.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addRoute(Route route) {
-		routes.add(route);
+	public UpdateDataRequest addRoute(Route value) {
+		routes.add(new Route.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addDepot(Depot depot) {
-		depots.add(depot);
+	public UpdateDataRequest addDepot(DepotCommon value) {
+		depots.add(new DepotCommon.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addLift(Lift lift) {
-		lifts.add(lift);
+	public UpdateDataRequest addHome(HomeCommon value) {
+		homes.add(new HomeCommon.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addRail(Rail rail) {
-		rails.add(rail);
+	public UpdateDataRequest addLandmark(LandmarkCommon value) {
+		landmarks.add(new LandmarkCommon.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addSignalModification(SignalModification signalModification) {
-		signalModifications.add(signalModification);
+	public UpdateDataRequest addLift(Lift value) {
+		lifts.add(new LiftCustomizationRequest(value));
 		return this;
 	}
 
-	public UpdateDataRequest addHome(Home home) {
-		homes.add(home);
+	public UpdateDataRequest addRail(Rail value) {
+		rails.add(new Rail.Request(value));
 		return this;
 	}
 
-	public UpdateDataRequest addLandmark(Landmark landmark) {
-		landmarks.add(landmark);
+	public UpdateDataRequest addSignalModification(SignalModification value) {
+		signalModifications.add(value);
 		return this;
 	}
 
-	public UpdateDataResponse update() {
-		final UpdateDataResponse updateDataResponse = new UpdateDataResponse(data);
-
-		stations.forEach(station -> update(station, true, data.stationIdMap.get(station.getId()), data.stations, updateDataResponse.getStations()));
-		platforms.forEach(platform -> update(platform, false, data.platformIdMap.get(platform.getId()), data.platforms, updateDataResponse.getPlatforms()));
-		sidings.forEach(siding -> update(siding, false, data.sidingIdMap.get(siding.getId()), data.sidings, updateDataResponse.getSidings()));
-		routes.forEach(route -> update(route, true, data.routeIdMap.get(route.getId()), data.routes, updateDataResponse.getRoutes()));
-		depots.forEach(depot -> update(depot, true, data.depotIdMap.get(depot.getId()), data.depots, updateDataResponse.getDepots()));
-		lifts.forEach(lift -> {
-			getAndRemoveMatchingLifts(data, lift);
-			update(lift, true, null, data.lifts, ObjectArrayList.of());
+	public UpdateDataResponse update(Simulator data) {
+		final UpdateDataResponse response = new UpdateDataResponse(data);
+		apply(stations, Station.Request::id, data.stationIdMap, data.stations,
+				r -> new Station(identity(new Station.Fields(), r.id(), r.transportMode()), data), Station::applyRequestFields, response.getStations());
+		apply(platforms, Platform.Request::id, data.platformIdMap, data.platforms,
+				null, Platform::applyRequestFields, response.getPlatforms());
+		apply(sidings, SidingCommon.Request::id, data.sidingIdMap, data.sidings,
+				null, Siding::applyRequestFields, response.getSidings());
+		apply(routes, Route.Request::id, data.routeIdMap, data.routes,
+				r -> new Route(identity(new Route.Fields(), r.id(), r.transportMode()), data), Route::applyRequestFields, response.getRoutes());
+		apply(depots, DepotCommon.Request::id, data.depotIdMap, data.depots,
+				r -> new Depot(identity(new Depot.Fields(), r.id(), r.transportMode()), data), Depot::applyRequestFields, response.getDepots());
+		apply(homes, HomeCommon.Request::id, data.homeIdMap, data.homes,
+				r -> new Home(identity(new Home.Fields(), r.id(), r.transportMode()), data), Home::applyRequestFields, response.getHomes());
+		apply(landmarks, LandmarkCommon.Request::id, data.landmarkIdMap, data.landmarks,
+				r -> new Landmark(identity(new Landmark.Fields(), r.id(), r.transportMode()), data), Landmark::applyRequestFields, response.getLandmarks());
+		lifts.forEach(request -> {
+			final Lift lift = data.liftIdMap.get(request.id());
+			if (lift != null) {
+				lift.applyCustomization(request);
+			}
 		});
-		rails.forEach(rail -> {
-			final Rail existingRail = data.railIdMap.get(rail.getHexId());
-			final Rail railToUpdate = existingRail == null ? rail.getUpdatedRailTiltAnglesFromConnections(data) : rail;
-			update(railToUpdate, true, existingRail, data.rails, updateDataResponse.getRails());
-		});
-		signalModifications.forEach(signalModification -> signalModification.applyModificationToRail(data, updateDataResponse.getRails()));
-		homes.forEach(home -> update(home, true, data.homeIdMap.get(home.getId()), data.homes, updateDataResponse.getHomes()));
-		landmarks.forEach(landmark -> update(landmark, true, data.landmarkIdMap.get(landmark.getId()), data.landmarks, updateDataResponse.getLandmarks()));
 
 		final ObjectArrayList<Siding> sidingsToInit = new ObjectArrayList<>();
-		final ObjectArrayList<Rail> railsToUpdate = new ObjectArrayList<>();
-		updateDataResponse.getRails().forEach(rail -> rail.checkOrCreateSavedRailAndUpdateTiltAngles(data, updateDataResponse.getPlatforms(), sidingsToInit, railsToUpdate));
+		updateRails(data, response, sidingsToInit);
 		data.sync();
 		sidingsToInit.forEach(Siding::init);
-		updateDataResponse.getSidings().addAll(sidingsToInit);
-		updateDataResponse.getRails().addAll(railsToUpdate);
+		response.getSidings().addAll(sidingsToInit);
 
-		updateDataResponse.getStations().forEach(station -> station.savedRails.forEach(platform -> platform.routes.forEach(route -> SimplifiedRoute.addToList(updateDataResponse.getSimplifiedRoutes(), route))));
-		updateDataResponse.getPlatforms().forEach(platform -> platform.routes.forEach(route -> SimplifiedRoute.addToList(updateDataResponse.getSimplifiedRoutes(), route)));
-		updateDataResponse.getRoutes().forEach(route -> {
-			SimplifiedRoute.addToList(updateDataResponse.getSimplifiedRoutes(), route);
-			route.getRoutePlatforms().forEach(routePlatformData -> routePlatformData.platform.routes.forEach(platformRoute -> SimplifiedRoute.addToList(updateDataResponse.getSimplifiedRoutes(), platformRoute)));
+		response.getStations().forEach(station -> station.savedRails.forEach(platform -> platform.routes.forEach(route -> SimplifiedRoute.addToList(response.getSimplifiedRoutes(), route))));
+		response.getPlatforms().forEach(platform -> platform.routes.forEach(route -> SimplifiedRoute.addToList(response.getSimplifiedRoutes(), route)));
+		response.getRoutes().forEach(route -> {
+			SimplifiedRoute.addToList(response.getSimplifiedRoutes(), route);
+			route.getRoutePlatforms().forEach(routePlatformData -> routePlatformData.platform.routes.forEach(platformRoute -> SimplifiedRoute.addToList(response.getSimplifiedRoutes(), platformRoute)));
 		});
 
-		return updateDataResponse;
+		return response;
 	}
 
-	public static ObjectArrayList<Lift> getAndRemoveMatchingLifts(Data data, Lift lift) {
-		final ObjectArrayList<Lift> liftsToModify = new ObjectArrayList<>();
-		data.lifts.removeIf(existingLift -> {
-			if (lift.overlappingFloors(existingLift)) {
-				liftsToModify.add(existingLift);
-				return true;
-			} else {
-				return false;
+	private void updateRails(Simulator data, UpdateDataResponse response, ObjectArrayList<Siding> sidingsToInit) {
+		if (rails.isEmpty() && signalModifications.isEmpty()) {
+			return;
+		}
+		final LinkedHashSet<String> changed = new LinkedHashSet<>();
+		for (final Rail.Request request : rails) {
+			final Rail rail = new Rail(request);
+			if (rail.isValid()) {
+				final Rail replacement = data.railIdMap.containsKey(rail.getHexId()) ? rail : rail.getUpdatedRailTiltAnglesFromConnections(data);
+				replacement.replace(data);
+				changed.add(replacement.getHexId());
 			}
-		});
-		return liftsToModify;
+		}
+		for (final SignalModification modification : signalModifications) {
+			final Rail rail = modification.applyModificationToRail(data);
+			if (rail != null) {
+				changed.add(rail.getHexId());
+			}
+		}
+		final ObjectArrayList<Rail> neighbors = new ObjectArrayList<>();
+		for (final String id : changed) {
+			data.railIdMap.get(id).checkOrCreateSavedRailAndUpdateTiltAngles(data, response.getPlatforms(), sidingsToInit, neighbors);
+		}
+		// Tilt propagation can replace the same neighbor twice. Only send its final instance.
+		neighbors.forEach(rail -> changed.add(rail.getHexId()));
+		changed.forEach(id -> response.getRails().add(data.railIdMap.get(id)));
 	}
 
-	private static <T extends SerializedDataBase> void update(T newData, boolean addNewData, @Nullable T existingData, ObjectSet<T> dataSet, ObjectArrayList<T> dataToUpdate) {
-		final boolean isRail = newData instanceof Rail;
-		final boolean isValid = !isRail || ((Rail) newData).isValid();
+	private static <F extends NameColorDataBaseSchema.Fields> F identity(F fields, long id, TransportMode transportMode) {
+		fields.id = id;
+		fields.transportMode = transportMode;
+		return fields;
+	}
 
-		if (existingData == null) {
-			if (addNewData && isValid) {
-				dataSet.add(newData);
-				dataToUpdate.add(newData);
-			}
-		} else if (isValid) {
-			if (isRail) {
-				dataSet.remove(existingData);
-				if (existingData instanceof Rail) {
-					((Rail) newData).copySignalColors((Rail) existingData);
+	/**
+	 * A null factory means the entity can only be created by placing a rail.
+	 * An edit must reject before mutation. Publish a new entity only after its first accepted
+	 * edit so later requests for the same ID see the last accepted state.
+	 */
+	private static <R, T> void apply(ObjectArrayList<R> requests, ToLongFunction<R> key, Long2ObjectMap<T> index, ObjectSet<T> entities,
+			@Nullable Function<R, T> create, BiPredicate<T, R> edit, ObjectArrayList<? super T> result) {
+		if (requests.isEmpty()) {
+			return;
+		}
+		final LongOpenHashSet changed = new LongOpenHashSet();
+		for (final R request : requests) {
+			final long id = key.applyAsLong(request);
+			T entity = index.get(id);
+			final boolean isNew = entity == null;
+			if (isNew) {
+				if (create == null) {
+					continue;
 				}
-				dataSet.add(newData);
-				dataToUpdate.add(newData);
-			} else {
-				existingData.updateData(new JsonReader(Utilities.getJsonObjectFromData(newData)));
-				dataToUpdate.add(existingData);
+				entity = create.apply(request);
+			}
+			if (!edit.test(entity, request)) {
+				continue;
+			}
+			if (isNew) {
+				index.put(id, entity);
+				entities.add(entity);
+			}
+			if (changed.add(id)) {
+				result.add(entity);
 			}
 		}
 	}

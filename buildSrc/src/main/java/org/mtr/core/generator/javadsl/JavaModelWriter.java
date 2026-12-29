@@ -168,6 +168,36 @@ final class JavaModelWriter {
 		out.close();
 		methods(REQUEST);
 		out.close();
+		applyRequestFields();
+	}
+
+	private void applyRequestFields() {
+		out.javadoc(
+				"Applies editable request fields in place. Identity and fixed values stay unchanged.",
+				"Lists retain their identity. The receiver takes ownership of mutable request elements.",
+				"<p>Override as public to allow in-place edits. Validate before calling super and",
+				"return false without changes to reject. Run follow-up work only if super succeeds.",
+				"The caller publishes new entities and reports edits only on success. There is no rollback.",
+				"@param request an exclusively owned edit for this entity",
+				"@return true if accepted, including an edit that leaves all values unchanged"
+		);
+		out.open("protected boolean applyRequestFields(final Request request)");
+		for (final Field field : layout.request()) {
+			if (field.id()) continue;
+			final String target = "this." + field.name();
+			final String source = "request." + field.name() + "()";
+			// List references are final, but their contents are editable.
+			if (field.type().list()) {
+				out.open("if (" + target + " != " + source + ")");
+				out.line(target + ".clear();");
+				out.line(target + ".addAll(" + source + ");");
+				out.close();
+			} else if (!field.fixed()) {
+				out.line(target + " = " + source + ";");
+			}
+		}
+		out.line("return true;");
+		out.close();
 	}
 
 	private void methods(Representation representation) {
