@@ -9,7 +9,7 @@ import org.mtr.core.tool.Angle;
 
 @Generate
 @SavedEntity
-@JavaExtends("org.mtr.core.data.NameColorDataBase")
+@JavaExtends(NameColorDataBase.class)
 public class LiftSpec extends NameColorDataBaseSpec {
 
 	@Range(min = 1) double height;

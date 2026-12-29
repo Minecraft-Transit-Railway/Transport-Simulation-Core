@@ -9,7 +9,7 @@ import org.mtr.core.generator.javadsl.SavedEntity;
 
 @Generate
 @SavedEntity
-@JavaExtends("org.mtr.core.data.DepotCommon")
+@JavaExtends(DepotCommon.class)
 public class DepotSpec extends DepotCommonSpec {
 
 	@Save(SavePolicy.TRACKED_DEFERRED) ObjectArrayList<PathData> path;

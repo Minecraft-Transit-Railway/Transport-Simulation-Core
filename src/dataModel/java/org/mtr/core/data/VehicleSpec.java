@@ -7,7 +7,7 @@ import org.mtr.core.generator.javadsl.Range;
 
 @Generate
 @ManualDecodeConstruction
-@JavaExtends("org.mtr.core.data.VehicleCommon")
+@JavaExtends(VehicleCommon.class)
 public class VehicleSpec extends VehicleCommonSpec {
 
 	@Range(min = 0) long elapsedDwellTime;

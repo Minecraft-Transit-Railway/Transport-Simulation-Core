@@ -11,7 +11,7 @@ import org.mtr.core.generator.javadsl.Size;
 @Generate
 @GenerateRequestDto
 @SavedEntity(Landmark.class)
-@JavaExtends("org.mtr.core.data.SimpleAreaBase")
+@JavaExtends(SimpleAreaBase.class)
 public class LandmarkCommonSpec extends AreaBaseSpec {
 
 	boolean useRealTime;

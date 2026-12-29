@@ -9,7 +9,7 @@ import org.mtr.core.generator.javadsl.SavedEntity;
 @Generate
 @SavedEntity
 @GenerateRequestDto
-@JavaExtends("org.mtr.core.data.NameColorDataBase")
+@JavaExtends(NameColorDataBase.class)
 public class RouteSpec extends NameColorDataBaseSpec {
 
 	RouteType routeType;

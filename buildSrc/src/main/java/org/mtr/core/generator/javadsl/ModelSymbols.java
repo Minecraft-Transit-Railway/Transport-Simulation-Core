@@ -45,17 +45,27 @@ final class ModelSymbols {
 			return type.getSimpleName().toString().replaceFirst("Spec$", "");
 		}
 
-		String businessName() {
+		String businessName(Set<String> businessTypes) {
 			final AnnotationTree override = annotation("JavaClass");
 			if (override == null) return pkg() + "." + modelName();
 			if (override.getArguments().size() == 1) {
 				ExpressionTree expression = override.getArguments().getFirst();
-				if (expression instanceof AssignmentTree assignment) expression = assignment.getExpression();
+				if (expression instanceof AssignmentTree assignment) {
+					expression = assignment.getExpression();
+					if (assignment.getVariable().toString().equals("name") && expression instanceof LiteralTree literal
+							&& literal.getValue() instanceof String name && SpecGenerator.qualifiedName(name)) {
+						return name;
+					}
+				}
 				if (expression instanceof MemberSelectTree literal && literal.getIdentifier().contentEquals("class")) {
-					return resolve(literal.getExpression().toString());
+					final String target = resolve(literal.getExpression().toString());
+					if (!businessTypes.contains(target)) {
+						throw new IllegalArgumentException(unit.getSourceFile().getName() + ": missing @JavaClass target " + target);
+					}
+					return target;
 				}
 			}
-			throw new IllegalArgumentException(unit.getSourceFile().getName() + ": @JavaClass requires a class literal");
+			throw new IllegalArgumentException(unit.getSourceFile().getName() + ": @JavaClass requires a class literal or a fully qualified name string");
 		}
 	}
 
@@ -66,11 +76,8 @@ final class ModelSymbols {
 		final Map<String, String> parents = new HashMap<>();
 		for (final Source spec : declarations.values()) {
 			if (spec.annotation("Generate") == null) continue;
-			final String target = spec.businessName();
+			final String target = spec.businessName(types.keySet());
 			final Source source = types.get(target);
-			if (source == null && spec.annotation("JavaClass") != null) {
-				throw new IllegalArgumentException(spec.unit.getSourceFile().getName() + ": missing @JavaClass target " + target);
-			}
 			final String pkg = generatedPackage(spec.pkg(), roots);
 			final String name = spec.modelName() + "Schema";
 			final String schema = pkg + "." + name;
@@ -83,11 +90,14 @@ final class ModelSymbols {
 			}
 			final Tree base = spec.type.getExtendsClause();
 			final Source parent = base == null ? null : declarations.get(spec.resolve(base.toString()));
-			final String inheritance = parent == null ? "" : " extends " + parent.businessName();
+			final String inheritance = parent == null ? "" : " extends " + parent.businessName(types.keySet());
 			output.put(schema, "package " + pkg + ";\n\npublic abstract class " + name + inheritance + " {\n"
 					+ (request ? "\tpublic record Request() {}\n" : "") + "}\n");
-			// A new conventional model may precede its handwritten business layer.
-			if (source == null) output.put(target, "package " + spec.pkg() + ";\n\npublic class " + spec.modelName() + " extends " + schema + " {}\n");
+			// A conventional model may precede its business class. A named target may be outside the scanned sources.
+			if (source == null) {
+				final int split = target.lastIndexOf('.');
+				output.put(target, "package " + target.substring(0, split) + ";\n\npublic class " + target.substring(split + 1) + " extends " + schema + " {}\n");
+			}
 		}
 		for (final var entry : types.entrySet()) {
 			final Source source = entry.getValue();
@@ -106,7 +116,8 @@ final class ModelSymbols {
 						body.append(enumSource(nested));
 					}
 				}
-				code = "public class " + name + (schema == null ? "" : " extends " + schema) + " {\n" + body + "}\n";
+				final String kind = type.getKind() == Tree.Kind.INTERFACE ? "interface" : "class";
+				code = "public " + kind + " " + name + (schema == null ? "" : " extends " + schema) + " {\n" + body + "}\n";
 			}
 			if (output.putIfAbsent(entry.getKey(), "package " + source.pkg() + ";\n\n" + code) != null) {
 				throw new IllegalArgumentException("Generated symbol collision: " + entry.getKey());

@@ -13,7 +13,7 @@ import org.mtr.core.tool.Angle;
 @Generate
 @SavedEntity
 @GenerateRequestDto
-@JavaExtends("org.mtr.core.data.TwoPositionsBase")
+@JavaExtends(TwoPositionsBase.class)
 public class RailSpec {
 
 	@Final Position position1;

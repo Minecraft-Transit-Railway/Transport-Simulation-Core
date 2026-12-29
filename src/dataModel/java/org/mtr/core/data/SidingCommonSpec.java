@@ -10,7 +10,7 @@ import org.mtr.core.generator.javadsl.Range;
 
 @Generate
 @GenerateRequestDto
-@JavaExtends("org.mtr.core.data.SavedRailBase")
+@JavaExtends(SavedRailBase.class)
 public class SidingCommonSpec extends SavedRailBaseSpec {
 
 	@NoC2S @Final @Range(min = 0) double railLength;

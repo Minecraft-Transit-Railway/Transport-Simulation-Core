@@ -5,7 +5,7 @@ import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaExtends;
 
 @Generate
-@JavaExtends("org.mtr.core.data.InterchangeColorsForStationName")
+@JavaExtends(InterchangeColorsForStationName.class)
 public class SimplifiedRoutePlatformSpec extends InterchangeColorsForStationNameSpec {
 
 	@Final long platformId;

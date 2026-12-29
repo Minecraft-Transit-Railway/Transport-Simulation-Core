@@ -5,11 +5,12 @@ import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaClass;
 import org.mtr.core.generator.javadsl.JavaImplements;
 import org.mtr.core.generator.javadsl.SavedEntity;
+import org.mtr.core.serializer.SerializedDataBaseWithId;
 
 @Generate
 @SavedEntity
 @JavaClass(LegacySignalBlock.class)
-@JavaImplements("org.mtr.core.serializer.SerializedDataBaseWithId")
+@JavaImplements(SerializedDataBaseWithId.class)
 public class SignalBlockSpec {
 
 	long color;

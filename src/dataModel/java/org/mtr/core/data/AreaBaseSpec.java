@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.JavaExtends;
 
 @Generate
 @JavaClass(SimpleAreaBase.class)
-@JavaExtends("org.mtr.core.data.NameColorDataBase")
+@JavaExtends(NameColorDataBase.class)
 public abstract class AreaBaseSpec extends NameColorDataBaseSpec {
 
 	Position position1;

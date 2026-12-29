@@ -11,7 +11,7 @@ import org.mtr.core.generator.javadsl.UseFields;
 
 @Generate
 @SavedEntity
-@JavaExtends("org.mtr.core.data.SidingCommon")
+@JavaExtends(SidingCommon.class)
 public class SidingSpec extends SidingCommonSpec {
 
 	@Save(SavePolicy.TRACKED_DEFERRED) ObjectArrayList<PathData> pathSidingToMainRoute;

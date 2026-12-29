@@ -2,9 +2,11 @@ package org.mtr.core.generator.javadsl;
 
 import java.lang.annotation.*;
 
-/** Qualified additional interfaces for the generated class. */
+/** Additional interfaces for the generated class. Supply class literals or qualified type names. */
 @Retention(RetentionPolicy.SOURCE)
 @Target(ElementType.TYPE)
 public @interface JavaImplements {
-	String[] value();
+	Class<?>[] value() default {};
+
+	String[] names() default {};
 }

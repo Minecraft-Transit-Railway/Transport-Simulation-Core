@@ -9,7 +9,7 @@ import org.mtr.core.generator.javadsl.SavedEntity;
 @Generate
 @SavedEntity
 @GenerateRequestDto
-@JavaExtends("org.mtr.core.data.AreaBase")
+@JavaExtends(AreaBase.class)
 public class StationSpec extends AreaBaseSpec {
 
 	long zone1;

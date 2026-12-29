@@ -10,7 +10,7 @@ import org.mtr.core.generator.javadsl.Size;
 
 @Generate
 @GenerateRequestDto
-@JavaExtends("org.mtr.core.data.AreaBase")
+@JavaExtends(AreaBase.class)
 public class DepotCommonSpec extends AreaBaseSpec {
 
 	LongArrayList routeIds;

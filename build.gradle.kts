@@ -82,7 +82,8 @@ val modelSymbols = tasks.register<GenerateModelSymbols>("generateModelSymbols") 
 	rootPackages.set(listOf("org.mtr.core", "org.mtr.legacy"))
 	businessSources.from(fileTree("src/main/java/org/mtr") {
 		include("core/data/*.java", "core/oba/*.java", "core/operation/*.java", "core/map/*.java",
-			"core/integration/*.java", "legacy/data/*.java", "core/tool/Angle.java")
+			"core/integration/*.java", "legacy/data/*.java", "core/tool/Angle.java",
+			"core/serializer/SerializedDataBaseWithId.java")
 	})
 	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/symbols/java"))
 }

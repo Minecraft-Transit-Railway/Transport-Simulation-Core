@@ -2,9 +2,11 @@ package org.mtr.core.generator.javadsl;
 
 import java.lang.annotation.*;
 
-/** Qualified business superclass. With model inheritance it must bridge to the generated parent. */
+/** Business superclass bridging to the generated parent. Use name for a qualified, possibly parameterized type. */
 @Retention(RetentionPolicy.SOURCE)
 @Target(ElementType.TYPE)
 public @interface JavaExtends {
-	String value();
+	Class<?> value() default void.class;
+
+	String name() default "";
 }

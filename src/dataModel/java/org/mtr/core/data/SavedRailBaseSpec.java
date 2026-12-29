@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.JavaExtends;
 import org.mtr.core.generator.javadsl.NoC2S;
 
 @Generate
-@JavaExtends("org.mtr.core.data.NameColorDataBase")
+@JavaExtends(NameColorDataBase.class)
 public abstract class SavedRailBaseSpec extends NameColorDataBaseSpec {
 
 	@NoC2S @Final Position position1;

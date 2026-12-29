@@ -119,8 +119,8 @@ final class CodecPlan {
 		if (parent != null && model.superclass().equals(parent.schemaName())) {
 			final Body inherited = methods.get(new Method(new Reference(parent, BUSINESS), method.format, true));
 			if (inherited != null && inherited.contexts.equals(body.contexts)) {
-				throw index.error(model.source(), method.name() + " would hide an incompatible return type. Use @JavaExtends(\""
-						+ parent.businessName() + "\") or declare the data parent abstract");
+				throw index.error(model.source(), method.name() + " would hide an incompatible return type. Use @JavaExtends("
+						+ parent.businessName() + ".class) or declare the data parent abstract");
 			}
 		}
 		if (method.format != Format.NETWORK) return;

@@ -8,7 +8,7 @@ import org.mtr.core.generator.javadsl.SavedEntity;
 @Generate
 @SavedEntity
 @GenerateRequestDto
-@JavaExtends("org.mtr.core.data.SavedRailBase")
+@JavaExtends(SavedRailBase.class)
 public class PlatformSpec extends SavedRailBaseSpec {
 
 	long dwellTime = 10000;

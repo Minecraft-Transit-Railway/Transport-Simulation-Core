@@ -5,7 +5,7 @@ import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaExtends;
 
 @Generate
-@JavaExtends("org.mtr.core.data.NameColorDataBase")
+@JavaExtends(NameColorDataBase.class)
 public class PassengerSpec extends NameColorDataBaseSpec {
 
 	ObjectArrayList<PassengerDirection> directions;

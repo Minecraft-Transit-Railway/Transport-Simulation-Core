@@ -7,7 +7,7 @@ import org.mtr.core.generator.javadsl.SavedEntity;
 
 @Generate
 @SavedEntity
-@JavaExtends("org.mtr.core.data.HomeCommon")
+@JavaExtends(HomeCommon.class)
 public class HomeSpec extends HomeCommonSpec {
 
 	ObjectArrayList<Passenger> passengers;

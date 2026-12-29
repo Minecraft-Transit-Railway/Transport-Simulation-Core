@@ -7,10 +7,11 @@ import com.sun.source.util.Trees;
 
 import javax.lang.model.element.*;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.MirroredTypeException;
+import javax.lang.model.type.NoType;
 import javax.lang.model.util.Elements;
 import javax.tools.*;
 import java.io.IOException;
+import java.lang.annotation.Annotation;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
@@ -171,22 +172,47 @@ public final class SpecGenerator {
 		}
 	}
 
-	private String target(TypeElement type, String fallback, boolean root) {
-		try {
-			if (root) {
-				if (type.getAnnotation(SavedEntity.class) == null) return null;
-				type.getAnnotation(SavedEntity.class).value();
-			} else {
-				if (type.getAnnotation(JavaClass.class) == null) return fallback;
-				type.getAnnotation(JavaClass.class).value();
+	private String typeName(TypeElement type, Class<? extends Annotation> annotation, String fallback) {
+		final List<String> names = typeNames(type, annotation);
+		return names.isEmpty() ? fallback : names.getFirst();
+	}
+
+	// Mirrors expose only explicitly supplied arguments, including class literals from source stubs.
+	private List<String> typeNames(TypeElement type, Class<? extends Annotation> annotation) {
+		for (final AnnotationMirror mirror : type.getAnnotationMirrors()) {
+			if (!mirror.getAnnotationType().toString().equals(annotation.getName())) continue;
+			final var arguments = mirror.getElementValues().values();
+			if (annotation == SavedEntity.class && arguments.isEmpty()) return List.of();
+			final String label = "@" + annotation.getSimpleName();
+			if (arguments.size() != 1) {
+				throw error(trees, type, label + " requires either value or " + (annotation == JavaImplements.class ? "names" : "name"));
 			}
-		} catch (MirroredTypeException literal) {
-			if (root && literal.getTypeMirror().getKind() == javax.lang.model.type.TypeKind.VOID) return fallback;
-			if (literal.getTypeMirror() instanceof DeclaredType d && d.asElement() instanceof TypeElement t && (t.getKind() == ElementKind.CLASS || t.getKind() == ElementKind.RECORD)) {
-				return t.getQualifiedName().toString();
+			final AnnotationValue argument = arguments.iterator().next();
+			if (argument.getValue() instanceof List<?> items) {
+				if (items.isEmpty()) throw error(trees, type, label + " requires at least one interface");
+				return items.stream().map(item -> typeArgument(type, annotation, (AnnotationValue) item)).toList();
 			}
+			if (annotation == SavedEntity.class && argument.getValue() instanceof NoType) return List.of();
+			return List.of(typeArgument(type, annotation, argument));
 		}
-		throw error(trees, type, "Expected a business class literal");
+		return List.of();
+	}
+
+	private String typeArgument(TypeElement type, Class<? extends Annotation> annotation, AnnotationValue argument) {
+		final Object value = argument.getValue();
+		if (value instanceof String name) {
+			final boolean generic = annotation == JavaExtends.class || annotation == JavaImplements.class;
+			if (generic ? validTypeName(name) : qualifiedName(name)) return name;
+			throw error(trees, type, "Expected a fully qualified type name for @" + annotation.getSimpleName());
+		}
+		if (value instanceof DeclaredType declared && declared.asElement() instanceof TypeElement target) {
+			final ElementKind kind = target.getKind();
+			final boolean valid = annotation == JavaImplements.class
+					? kind == ElementKind.INTERFACE
+					: kind == ElementKind.CLASS || kind == ElementKind.RECORD && annotation != JavaExtends.class;
+			if (valid) return target.getQualifiedName().toString();
+		}
+		throw error(trees, type, "Invalid type literal for @" + annotation.getSimpleName() + ": " + argument);
 	}
 
 	private Model parse(TypeElement type) {
@@ -211,13 +237,8 @@ public final class SpecGenerator {
 			}
 			parent = parse(base);
 		}
-		final JavaExtends bridge = type.getAnnotation(JavaExtends.class);
-		final String superclass = bridge != null ? bridge.value() : parent == null ? null : parent.packageName + "." + parent.name;
-		final JavaImplements extra = type.getAnnotation(JavaImplements.class);
-		final List<String> interfaces = extra == null ? List.of() : List.of(extra.value());
-		if ((superclass != null && !validTypeName(superclass)) || interfaces.stream().anyMatch(s -> !validTypeName(s))) {
-			throw error(trees, type, "Expected a qualified Java type name");
-		}
+		final String superclass = typeName(type, JavaExtends.class, parent == null ? null : parent.schemaName());
+		final List<String> interfaces = typeNames(type, JavaImplements.class);
 
 		final List<Field> fields = new ArrayList<>();
 		final Set<String> keys = new HashSet<>();
@@ -248,20 +269,25 @@ public final class SpecGenerator {
 			fields.add(field);
 		}
 		// Empty requests have a real wire layout: a zero-length MessagePack array.
-		final String target = target(type, packageName + "." + specName.substring(0, specName.length() - 4), false);
-		final Model model = new Model(type, target, target(type, target, true), packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Schema", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
+		final String target = typeName(type, JavaClass.class, packageName + "." + specName.substring(0, specName.length() - 4));
+		final String savedTarget = type.getAnnotation(SavedEntity.class) == null ? null : typeName(type, SavedEntity.class, target);
+		final Model model = new Model(type, target, savedTarget, packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Schema", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
 		models.put(type, model);
 		return model;
+	}
+
+	static boolean qualifiedName(String name) {
+		return name.contains(".") && javax.lang.model.SourceVersion.isName(name);
 	}
 
 	private static boolean validTypeName(String name) {
 		final int start = name.indexOf('<');
 		if (start < 0) {
-			return javax.lang.model.SourceVersion.isName(name);
+			return qualifiedName(name);
 		}
-		return name.endsWith(">") && javax.lang.model.SourceVersion.isName(name.substring(0, start))
+		return name.endsWith(">") && qualifiedName(name.substring(0, start))
 				&& Arrays.stream(name.substring(start + 1, name.length() - 1).split(",", -1))
-				.allMatch(argument -> javax.lang.model.SourceVersion.isName(argument.trim()));
+				.allMatch(argument -> qualifiedName(argument.trim()));
 	}
 
 	// javac may keep a leading TYPE_USE in the variable modifiers rather than on

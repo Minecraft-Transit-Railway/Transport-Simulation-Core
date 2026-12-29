@@ -6,7 +6,7 @@ import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaExtends;
 
 @Generate
-@JavaExtends("org.mtr.core.data.TwoPositionsBase")
+@JavaExtends(TwoPositionsBase.class)
 public class SignalModificationSpec {
 
 	@Final Position position1;
