@@ -39,6 +39,6 @@
 		"angular-eslint": "22.9.0",
 		"baseline-browser-mapping": "^2.11.46",
 		"eslint": "^10.17.0",
-		"typescript-eslint": "8.77.0"
+		"typescript-eslint": "8.79.0"
 	}
 }
