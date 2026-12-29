@@ -23,7 +23,7 @@ public final class LegacyRailNode extends RailNodeSchema {
 	}
 
 	public Position getStartPosition() {
-		return DataFixer.fromLong(node_pos);
+		return MTR3DataFixer.fromLong(node_pos);
 	}
 
 	public long getStartPositionLong() {

@@ -10,7 +10,7 @@ import org.msgpack.core.MessagePack;
 import org.msgpack.core.MessagePacker;
 import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.serializer.SerializedDataBaseWithId;
-import org.mtr.legacy.data.DataFixer;
+import org.mtr.core.serializer.MessagePackReadChecks;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
@@ -50,7 +51,7 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 		this.tracked = tracked;
 		this.trackedDeferred = trackedDeferred;
 		this.frequency = frequency;
-		readFiles(path, key, threaded, decoder, (file, value) -> {
+		readFiles(path, threaded, decoder, (file, value) -> {
 			if (value.isValid()) {
 				dataSet.add(value);
 				try {
@@ -72,8 +73,7 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 			if (!value.isValid()) {
 				continue;
 			}
-			final String id = value.getHexId();
-			final String file = id.substring(Math.max(0, id.length() - 2)) + "/" + id;
+			final String file = fileName(value.getHexId());
 			deleted.remove(file);
 			try {
 				final Baseline previous = baselines.get(file);
@@ -85,7 +85,7 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 				}
 				final long deferred = hash(value, trackedDeferred);
 				if (forced || changed || previous.deferred != deferred) {
-					replaceFile(path.resolve(file), value);
+					replaceFile(path.resolve(file), value, allSaved);
 					baselines.put(file, new Baseline(current, deferred));
 					filesWritten++;
 				}
@@ -107,12 +107,24 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 		return new IntIntImmutablePair(filesWritten, filesDeleted);
 	}
 
-	private void replaceFile(Path target, T value) throws IOException {
+	public static String fileName(String id) {
+		return id.substring(Math.max(0, id.length() - 2)) + "/" + id;
+	}
+
+	public static <T> void replaceFile(Path target, T value, Encoder<T> encoder) throws IOException {
+		replaceFile(target, stream -> {
+			try (final MessagePacker out = MessagePack.newDefaultPacker(stream)) {
+				encoder.encode(value, out);
+			}
+		});
+	}
+
+	static void replaceFile(Path target, FileWriter writer) throws IOException {
 		Files.createDirectories(target.getParent());
 		final Path temp = Files.createTempFile(target.getParent(), ".saving-", ".tmp");
 		try {
-			try (final MessagePacker out = MessagePack.newDefaultPacker(Files.newOutputStream(temp))) {
-				allSaved.encode(value, out);
+			try (final OutputStream out = Files.newOutputStream(temp)) {
+				writer.write(out);
 			}
 			try {
 				Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -135,29 +147,32 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 		return checksum.getValue();
 	}
 
-	/** Preserve encounter order even with concurrent reads. Legacy rail imports are read-only. */
-	public static <T> void readFiles(Path path, String key, boolean threaded, Decoder<T> decoder, BiConsumer<String, T> accept) {
-		if (!Files.isDirectory(path)) {
-			return;
+	/** Snapshot the original bucket entries before any migration writes new files. */
+	public static List<Path> listFiles(Path path) throws IOException {
+		if (Files.notExists(path)) {
+			return List.of();
 		}
-		try (final var stream = Files.walk(path, 2); final var executor = threaded ? Executors.newVirtualThreadPerTaskExecutor() : null) {
-			// New rail IDs join the six endpoint coordinates with hyphens. Old nodes use one hex ID.
-			final var files = stream.filter(Files::isRegularFile).filter(file -> path.equals(file.getParent().getParent()))
-					.filter(file -> !key.equals("rail-nodes") || !file.getFileName().toString().contains("-"))
+		try (final var stream = Files.walk(path, 2)) {
+			return stream.filter(Files::isRegularFile).filter(file -> path.equals(file.getParent().getParent()))
 					.filter(file -> !file.getFileName().toString().startsWith(".saving-")).toList();
+		}
+	}
+
+	/** Preserve encounter order even with concurrent reads. */
+	private static <T> void readFiles(Path path, boolean threaded, Decoder<T> decoder, BiConsumer<String, T> accept) {
+		try (final var executor = threaded ? Executors.newVirtualThreadPerTaskExecutor() : null) {
+			final var files = listFiles(path);
 			final var futures = new ArrayList<Future<T>>();
 			if (executor != null) {
 				for (final Path file : files) {
-					futures.add(executor.submit(() -> readFile(file, key, decoder)));
+					futures.add(executor.submit(() -> readFile(file, decoder)));
 				}
 			}
 			for (int i = 0; i < files.size(); i++) {
 				final Path file = files.get(i);
 				try {
-					final T value = executor == null ? readFile(file, key, decoder) : futures.get(i).get();
-					if (value != null) {
-						accept.accept(file.getParent().getFileName() + "/" + file.getFileName(), value);
-					}
+					final T value = executor == null ? readFile(file, decoder) : futures.get(i).get();
+					accept.accept(file.getParent().getFileName() + "/" + file.getFileName(), value);
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 					return;
@@ -170,11 +185,16 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 		}
 	}
 
-	private static <T> @Nullable T readFile(Path file, String key, Decoder<T> decoder) throws IOException {
+	private static <T> T readFile(Path file, Decoder<T> decoder) throws IOException {
 		// Older writers did not truncate existing files. Only the first map belongs to this entity.
-		try (final MessageUnpacker in = DataFixer.open(key, Files.readAllBytes(file))) {
-			return in == null ? null : decoder.decode(in);
+		try (final MessageUnpacker in = MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(Files.readAllBytes(file))) {
+			return decoder.decode(in);
 		}
+	}
+
+	@FunctionalInterface
+	interface FileWriter {
+		void write(OutputStream out) throws IOException;
 	}
 
 	private record Baseline(long tracked, long deferred) {

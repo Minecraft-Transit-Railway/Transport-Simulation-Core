@@ -15,7 +15,6 @@ import org.mtr.core.servlet.MessageQueue;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
 import org.mtr.core.tool.Utilities;
-import org.mtr.legacy.data.LegacyRailLoader;
 
 import java.nio.file.Path;
 import java.util.UUID;
@@ -142,14 +141,26 @@ public class Simulator extends Data implements Utilities {
 	 * @param threadedFileLoading if {@code true}, fan file reads out across a thread pool
 	 */
 	public Simulator(String dimension, String[] dimensions, Path rootPath, boolean threadedFileLoading) {
+		this(SaveDataMigration.prepareDimension(rootPath, dimension), dimension, dimensions, threadedFileLoading);
+	}
+
+	/** Complete preflight and migration for the whole world before creating the first simulator. */
+	public static ObjectImmutableList<Simulator> loadAll(Path rootPath, String[] dimensions, boolean threadedFileLoading) {
+		SaveDataMigration.prepare(rootPath, dimensions);
+		final ObjectArrayList<Simulator> simulators = new ObjectArrayList<>();
+		for (final String dimension : dimensions) {
+			simulators.add(new Simulator(rootPath.resolve(dimension), dimension, dimensions, threadedFileLoading));
+		}
+		return new ObjectImmutableList<>(simulators);
+	}
+
+	private Simulator(Path savePath, String dimension, String[] dimensions, boolean threadedFileLoading) {
 		this.dimension = dimension;
 		this.dimensions = dimensions;
 
 		// Load data
-		final Path savePath = rootPath.resolve(dimension);
-		final ObjectLongImmutablePair<FileLoaderHolder> fileLoaderHolderAndDuration = Utilities.measureDuration(() -> {
-			LegacyRailLoader.load(savePath, rails, threadedFileLoading);
-			return new FileLoaderHolder(
+		final ObjectLongImmutablePair<FileLoaderHolder> fileLoaderHolderAndDuration = Utilities.measureDuration(() ->
+			new FileLoaderHolder(
 				new FileLoader<>(stations, savePath, "stations", threadedFileLoading, in -> Station.decodeAllSaved(in, this), Station::encodeAllSaved, Station::encodeTracked),
 				new FileLoader<>(platforms, savePath, "platforms", threadedFileLoading, in -> Platform.decodeAllSaved(in, this), Platform::encodeAllSaved, Platform::encodeTracked),
 				new FileLoader<>(sidings, savePath, "sidings", threadedFileLoading, in -> Siding.decodeAllSaved(in, this), Siding::encodeAllSaved, Siding::encodeTracked, Siding::encodeTrackedDeferred, FileLoader.Frequency.ALWAYS_DEFERRED),
@@ -159,8 +170,8 @@ public class Simulator extends Data implements Utilities {
 				new FileLoader<>(rails, savePath, "rails", threadedFileLoading, Rail::decodeAllSaved, Rail::encodeAllSaved, Rail::encodeTracked),
 				new FileLoader<>(homes, savePath, "homes", threadedFileLoading, in -> Home.decodeAllSaved(in, this), Home::encodeAllSaved, Home::encodeTracked),
 				new FileLoader<>(landmarks, savePath, "landmarks", threadedFileLoading, in -> new Landmark(Landmark.Fields.decodeAllSaved(in), this), Landmark::encodeAllSaved, Landmark::encodeTracked)
-			);
-		});
+			)
+		);
 		fileLoaderStations = fileLoaderHolderAndDuration.left().fileLoaderStations;
 		fileLoaderPlatforms = fileLoaderHolderAndDuration.left().fileLoaderPlatforms;
 		fileLoaderSidings = fileLoaderHolderAndDuration.left().fileLoaderSidings;
@@ -175,7 +186,6 @@ public class Simulator extends Data implements Utilities {
 		// Initialize cache
 		sync();
 		depots.forEach(Depot::init);
-		rails.forEach(Rail::checkMigrationStatus);
 
 		final ObjectArrayList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> tempVehiclePositions = new ObjectArrayList<>();
 		for (int i = 0; i < TransportMode.values().length; i++) {

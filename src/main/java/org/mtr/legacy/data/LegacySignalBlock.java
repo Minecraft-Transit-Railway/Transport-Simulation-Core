@@ -29,8 +29,8 @@ public final class LegacySignalBlock extends SignalBlockSchema {
 	public boolean isRail(Position position1, Position position2) {
 		return rails.stream().anyMatch(railUuid -> {
 			final UUID uuid = UUID.fromString(railUuid);
-			final long position1Long = DataFixer.asLong(position1);
-			final long position2Long = DataFixer.asLong(position2);
+			final long position1Long = MTR3DataFixer.asLong(position1);
+			final long position2Long = MTR3DataFixer.asLong(position2);
 			return position1Long == uuid.getLeastSignificantBits() && position2Long == uuid.getMostSignificantBits() || position2Long == uuid.getLeastSignificantBits() && position1Long == uuid.getMostSignificantBits();
 		});
 	}

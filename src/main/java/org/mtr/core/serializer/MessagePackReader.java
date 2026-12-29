@@ -9,7 +9,6 @@ import lombok.extern.log4j.Log4j2;
 import org.msgpack.core.MessageTypeException;
 import org.msgpack.core.MessageUnpacker;
 import org.msgpack.value.Value;
-import org.mtr.legacy.data.DataFixer;
 
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -17,10 +16,6 @@ import java.util.function.Function;
 
 /**
  * {@link ReaderBase} backed by an in-memory MessagePack {@link Value} tree.
- *
- * <p>This is the on-disk format the simulator persists to (see {@code FileLoader}). On read,
- * each top-level key is routed through {@link DataFixer#readerBaseConvertKey(String, Value, Object2ObjectArrayMap)}
- * so legacy on-disk schemas keep deserialising into the current model.</p>
  */
 @Log4j2
 public final class MessagePackReader extends ReaderBase {
@@ -45,7 +40,7 @@ public final class MessagePackReader extends ReaderBase {
 		try {
 			final int size = messageUnpacker.unpackMapHeader();
 			for (int i = 0; i < size; i++) {
-				DataFixer.readerBaseConvertKey(messageUnpacker.unpackString(), messageUnpacker.unpackValue(), map);
+				map.put(messageUnpacker.unpackString(), messageUnpacker.unpackValue());
 			}
 		} catch (MessageTypeException e) {
 			throw e;
@@ -56,7 +51,7 @@ public final class MessagePackReader extends ReaderBase {
 
 	private MessagePackReader(Value value) {
 		map = new Object2ObjectArrayMap<>();
-		iterateMap(value, (mapKey, mapValue) -> DataFixer.readerBaseConvertKey(mapKey, mapValue, map));
+		iterateMap(value, map::put);
 	}
 
 	@Override
@@ -157,10 +152,7 @@ public final class MessagePackReader extends ReaderBase {
 	}
 
 	/**
-	 * Internal-only: iterate over the MessagePack map stored at {@code key} as raw
-	 * {@code (String, Value)} pairs. Used by {@link DataFixer} when migrating legacy on-disk
-	 * shapes that the regular schema-based reader cannot express. <strong>Do not call from user
-	 * code.</strong>
+	 * Iterate over the MessagePack map stored at {@code key} as raw pairs.
 	 */
 	@Deprecated
 	@SuppressWarnings("DeprecatedIsStillUsed")

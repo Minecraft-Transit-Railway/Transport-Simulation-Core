@@ -1,6 +1,5 @@
 package org.mtr.core;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import lombok.extern.log4j.Log4j2;
 import org.eclipse.jetty.servlet.ServletHolder;
@@ -85,8 +84,8 @@ public class Main {
 			commandLine.usage(System.out);
 			log.error("Failed to parse arguments: {}", e.getMessage(), e);
 		} catch (Exception e) {
-			commandLine.usage(System.out);
 			log.error("Failed to start simulation", e);
+			System.exit(1);
 		}
 	}
 
@@ -102,14 +101,8 @@ public class Main {
 	 * @param dimensions               one or more dimension identifiers to load
 	 */
 	public Main(Path rootPath, int webserverPort, boolean threadedSimulation, boolean threadedFileLoading, @Nullable Consumer<Webserver> additionalWebserverSetup, String... dimensions) {
-		final ObjectArrayList<Simulator> tempSimulators = new ObjectArrayList<>();
-
 		log.info("Loading files...");
-		for (final String dimension : dimensions) {
-			tempSimulators.add(new Simulator(dimension, dimensions, rootPath, threadedFileLoading));
-		}
-
-		simulators = new ObjectImmutableList<>(tempSimulators);
+		simulators = Simulator.loadAll(rootPath, dimensions, threadedFileLoading);
 
 		if (webserverPort > 0) {
 			webserver = new Webserver(webserverPort);

@@ -15,7 +15,7 @@ public final class RailNodeConnection extends RailNodeConnectionSchema {
 	}
 
 	public Position getEndPosition() {
-		return DataFixer.fromLong(node_pos);
+		return MTR3DataFixer.fromLong(node_pos);
 	}
 
 	public long getEndPositionLong() {
@@ -30,8 +30,8 @@ public final class RailNodeConnection extends RailNodeConnectionSchema {
 		return getAngle(true);
 	}
 
-	public DataFixer.RailType getRailType() {
-		return EnumHelper.valueOf(DataFixer.RailType.WOODEN, rail_type);
+	public MTR3DataFixer.RailType getRailType() {
+		return EnumHelper.valueOf(MTR3DataFixer.RailType.WOODEN, rail_type);
 	}
 
 	public TransportMode getTransportMode() {

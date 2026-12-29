@@ -426,16 +426,6 @@ public final class Rail extends RailSchema {
 	}
 
 	/**
-	 * If the rail hasn't been migrated yet, add the default style (to prevent it from not rendering)
-	 */
-	public void checkMigrationStatus() {
-		if (!stylesMigratedLegacy && styles.isEmpty()) {
-			styles.add("default");
-			stylesMigratedLegacy = true;
-		}
-	}
-
-	/**
 	 * Manually block a rail for one second (not with a vehicle). This should be called externally.
 	 */
 	public void blockRail(LongArrayList colors) {
