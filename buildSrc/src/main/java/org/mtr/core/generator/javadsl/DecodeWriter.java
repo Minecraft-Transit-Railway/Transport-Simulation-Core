@@ -97,7 +97,12 @@ final class DecodeWriter {
 			if (format == JSON) {
 				for (final Field field : body.fields) {
 					final String key = java.key(field);
-					out.open("if (in.has(" + key + ") && !in.get(" + key + ").isJsonNull())");
+					if (field.type().list()) {
+						out.line("final JsonArray array_" + field.name() + " = JsonReadChecks.array(in.get(" + key + "), " + java.jsonLocation(field) + ");");
+						out.open("if (array_" + field.name() + " != null)");
+					} else {
+						out.open("if (in.has(" + key + ") && !in.get(" + key + ").isJsonNull())");
+					}
 					read(field, slot(record, field), format, body, contexts, Destination.EXISTING);
 					out.close();
 				}
@@ -219,8 +224,12 @@ final class DecodeWriter {
 		if (list) {
 			if (destination != Destination.EXISTING) out.line(declaration + target + " = " + java.initial(field, true) + ";");
 			else if (format == ALL_SAVED) out.line(target + ".clear();");
-			if (json) out.open("for (final JsonElement item : in.getAsJsonArray(" + java.key(field) + "))");
-			else out.open("for (int count = MessagePackReadChecks.readArraySize(in); count > 0; count--)");
+			if (json) {
+				out.open("for (int index = 0; index < array_" + field.name() + ".size(); index++)");
+				out.line("final JsonElement item = array_" + field.name() + ".get(index);");
+			} else {
+				out.open("for (int count = MessagePackReadChecks.readArraySize(in); count > 0; count--)");
+			}
 		}
 		final Method child = body.children.get(field);
 		String value;
@@ -230,14 +239,31 @@ final class DecodeWriter {
 			if (!json && java.optional(field)) value = "in.tryUnpackNil() ? null : " + value;
 		} else {
 			final String suffix = field.type().suffix();
-			value = json ? element + ".getAs" + suffix + "()" : "in.unpack" + suffix + "()";
+			if (json) {
+				value = suffix.equals("Boolean") ? "JsonReadChecks.readBoolean(" + element + ")" : element + ".getAsJsonPrimitive().getAs" + suffix + "()";
+			} else {
+				value = "in.unpack" + suffix + "()";
+			}
 			if (field.type().enumeration() != null) {
 				final String fallback = field.fixed() ? field.fallback() : field.type().defaultValue();
-				value = format == NETWORK ? field.type().javaType() + ".valueOf(" + value + ")"
-						: "org.mtr.core.tool.EnumHelper.valueOf(" + fallback + ", " + value + ")";
+				value = switch (format) {
+					case NETWORK -> field.type().javaType() + ".valueOf(" + value + ")";
+					case ALL_SAVED -> "org.mtr.core.tool.EnumHelper.valueOf(" + fallback + ", " + value + ")";
+					case JSON -> "JsonReadChecks.readEnum(" + fallback + ", " + value + ", " + java.jsonLocation(field) + ")";
+				};
 			}
 		}
+		// Resource packs can contain mixed or malformed values. Keep defaults for bad
+		// properties and skip individual bad elements without losing the rest of a list.
+		if (json) out.open("try");
 		out.line(list ? target + ".add(" + value + ");" : declaration + target + " = " + value + ";");
+		if (json) {
+			out.close();
+			out.open("catch (RuntimeException e)");
+			out.line(list ? "JsonReadChecks.invalidElement(" + java.jsonLocation(field) + ", index, e);"
+					: "JsonReadChecks.invalidField(" + java.jsonLocation(field) + ", e);");
+			out.close();
+		}
 		if (list) out.close();
 	}
 }

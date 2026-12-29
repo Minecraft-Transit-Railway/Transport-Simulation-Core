@@ -29,6 +29,10 @@ public final class DataRequest extends DataRequestSchema {
 		uuid = UUID.fromString(clientId);
 	}
 
+	public boolean isForPlayer(UUID playerId) {
+		return uuid.equals(playerId);
+	}
+
 	public DataResponse getData(Simulator simulator) {
 		final DataResponse dataResponse = new DataResponse(simulator);
 		final LongAVLTreeSet addedStationIds = new LongAVLTreeSet();

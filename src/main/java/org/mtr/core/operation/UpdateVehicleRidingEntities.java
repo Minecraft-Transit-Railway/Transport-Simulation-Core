@@ -1,5 +1,6 @@
 package org.mtr.core.operation;
 
+import org.jspecify.annotations.Nullable;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Siding;
@@ -30,20 +31,30 @@ public final class UpdateVehicleRidingEntities extends UpdateVehicleRidingEntiti
 		return ridingCar < 0;
 	}
 
-	public PlayerUpdate forPlayer(UUID playerId, boolean canDrive, boolean canOpenDoors) {
-		final boolean driver = !isDismount() && (canDrive || canOpenDoors);
-		final VehicleRidingEntity rider = new VehicleRidingEntity(playerId, ridingCar, x, y, z, isOnGangway, driver,
-				driver && canDrive && manualAccelerate, driver && canDrive && manualBrake, driver && canOpenDoors && manualToggleDoors,
-				driver && canDrive && manualToggleAto, driver && canOpenDoors && doorOverride);
-		return new PlayerUpdate(sidingId, vehicleId, rider);
+	/** Snapshot permissions on the Minecraft thread. Only depot keys restrict the depot ID. */
+	public PlayerUpdate forPlayer(UUID playerId, boolean canDrive, boolean canOpenDoors, @Nullable Long keyDepotId) {
+		return new PlayerUpdate(this, playerId, canDrive, canOpenDoors, keyDepotId);
 	}
 
-	public record PlayerUpdate(long sidingId, long vehicleId, VehicleRidingEntity rider) {
+	private VehicleRidingEntity rider(UUID playerId, boolean canDrive, boolean canOpenDoors) {
+		final boolean driver = !isDismount() && (canDrive || canOpenDoors);
+		return new VehicleRidingEntity(playerId, ridingCar, x, y, z, isOnGangway, driver,
+				driver && canDrive && manualAccelerate, driver && canDrive && manualBrake, driver && canOpenDoors && manualToggleDoors,
+				driver && canDrive && manualToggleAto, driver && canOpenDoors && doorOverride);
+	}
+
+	public record PlayerUpdate(UpdateVehicleRidingEntities request, UUID playerId, boolean canDrive, boolean canOpenDoors, @Nullable Long keyDepotId) {
+
+		public VehicleRidingEntity riderForDepot(@Nullable Long depotId) {
+			final boolean matches = keyDepotId == null || keyDepotId.equals(depotId);
+			return request.rider(playerId, matches && canDrive, matches && canOpenDoors);
+		}
 
 		public void update(Simulator simulator) {
-			final Siding siding = simulator.sidingIdMap.get(sidingId);
+			final Siding siding = simulator.sidingIdMap.get(request.sidingId);
 			if (siding != null) {
-				siding.updateVehicleRidingEntities(vehicleId, ObjectArrayList.of(rider));
+				final var depot = siding.getArea();
+				siding.updateVehicleRidingEntities(request.vehicleId, ObjectArrayList.of(riderForDepot(depot == null ? null : depot.getId())));
 			}
 		}
 	}

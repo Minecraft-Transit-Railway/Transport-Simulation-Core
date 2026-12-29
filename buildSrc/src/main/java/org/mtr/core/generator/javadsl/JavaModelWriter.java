@@ -49,6 +49,11 @@ final class JavaModelWriter {
 		return elements.getConstantExpression(field.key());
 	}
 
+	String jsonLocation(Field field) {
+		final String name = model.businessName();
+		return elements.getConstantExpression(name.substring(name.lastIndexOf('.') + 1) + "." + field.key());
+	}
+
 	String type(Field field) {
 		return plan.index.javaType(field);
 	}
@@ -96,6 +101,7 @@ final class JavaModelWriter {
 			out.line("import " + prefix + "org.msgpack.core.MessagePacker;");
 		}
 		if (methods.stream().anyMatch(m -> m.format() == JSON) || encoder.needsHook(JSON)) {
+			if (methods.stream().anyMatch(m -> m.format() == JSON && m.read())) out.line("import org.mtr.core.serializer.JsonReadChecks;");
 			out.line("import " + prefix + "com.google.gson.JsonArray;");
 			out.line("import " + prefix + "com.google.gson.JsonElement;");
 			out.line("import " + prefix + "com.google.gson.JsonObject;");
