@@ -7,6 +7,7 @@ import com.sun.source.util.Trees;
 
 import javax.lang.model.element.*;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.MirroredTypeException;
 import javax.lang.model.util.Elements;
 import javax.tools.*;
 import java.io.IOException;
@@ -25,6 +26,17 @@ public final class SpecGenerator {
 
 	/** A non-null DTO package selects TypeScript instead of Java. */
 	public static Map<String, String> generate(List<Path> sources, List<Path> classpath, List<String> rootsByPackage, String dtoPackage) throws IOException {
+		return process(sources, classpath, rootsByPackage, dtoPackage, null);
+	}
+
+	/** Analyze without emitting Java or requiring a compiled business module. */
+	public static Map<String, String> plan(List<Path> sources, List<Path> classpath, List<String> roots,
+			List<String> c2s, List<String> s2c) throws IOException {
+		return process(sources, classpath, roots, null, new CodecPlan.Entrances(c2s, s2c));
+	}
+
+	private static Map<String, String> process(List<Path> sources, List<Path> classpath, List<String> rootsByPackage,
+			String dtoPackage, CodecPlan.Entrances entrances) throws IOException {
 		if (sources.isEmpty()) {
 			return Map.of();
 		}
@@ -47,13 +59,13 @@ public final class SpecGenerator {
 					parser.parse(type);
 				}
 			}
+			final var index = new ModelIndex(parser.trees, parser.elements, parser.models.values());
+			if (entrances != null) return new CodecPlan(index, entrances).reports();
 			final Map<String, String> outputs = new TreeMap<>();
-			final Set<Model> checked = Collections.newSetFromMap(new IdentityHashMap<>());
 			for (final Model model : parser.models.values()) {
-				parser.validateConstruction(model, Collections.newSetFromMap(new IdentityHashMap<>()), checked);
 				if (dtoPackage == null) {
 					final String path = model.packageName.replace('.', '/') + "/" + model.name + ".java";
-					outputs.put(path, LegacyJavaWriter.render(model, parser.elements, parser.models));
+					outputs.put(path, LegacyJavaWriter.render(model, parser.elements, index));
 				} else if (model.businessPackage.equals(dtoPackage)) {
 					outputs.put(TypeScriptWriter.fileName(model.simpleName()) + ".ts", TypeScriptWriter.render(model));
 				}
@@ -73,7 +85,34 @@ public final class SpecGenerator {
 		this.rootPackages = rootPackages;
 	}
 
-	record Model(String businessPackage, String packageName, String name, Model parent, String superclass, List<String> interfaces, List<Field> fields, boolean editable) {
+	record Model(TypeElement source, String businessName, String savedTarget, String businessPackage, String packageName, String name, Model parent, String superclass, List<String> interfaces, List<Field> fields, boolean editable) {
+		String schemaName() {
+			return packageName + "." + name;
+		}
+
+		boolean request() {
+			return source.getAnnotation(GenerateRequestDto.class) != null;
+		}
+
+		boolean manual() {
+			return source.getAnnotation(ManualDecodeConstruction.class) != null;
+		}
+
+		boolean abstractModel() {
+			return source.getModifiers().contains(Modifier.ABSTRACT);
+		}
+
+		boolean simulation() {
+			return parent != null && (parent.simulation() || businessPackage.equals(parent.businessPackage)
+					&& parent.simpleName().equals(simpleName() + "Common"));
+		}
+
+		List<Field> data() {
+			final List<Field> result = parent == null ? new ArrayList<>() : new ArrayList<>(parent.data());
+			fields.stream().filter(f -> !f.context).forEach(result::add);
+			return List.copyOf(result);
+		}
+
 		String simpleName() {
 			return name.substring(0, name.length() - "Schema".length());
 		}
@@ -95,7 +134,25 @@ public final class SpecGenerator {
 		}
 	}
 
-	record Field(Element source, String name, String key, ValueType type, boolean fixed, boolean context, String initial, String fallback) {
+	record Field(Element source, String name, String key, ValueType type, boolean fixed, boolean context, String initial, String fallback, boolean useFields) {
+		boolean id() {
+			return source.getAnnotation(Id.class) != null;
+		}
+
+		boolean custom() {
+			return source.getAnnotation(CustomEncode.class) != null;
+		}
+
+		boolean noC2S() {
+			return source.getAnnotation(NoC2S.class) != null;
+		}
+
+		SavePolicy policy() {
+			if (source.getAnnotation(NoSave.class) != null) return null;
+			final var save = source.getAnnotation(Save.class);
+			return save == null ? SavePolicy.TRACKED : save.value();
+		}
+
 		String capitalized() {
 			return Character.toUpperCase(name.charAt(0)) + name.substring(1);
 		}
@@ -112,53 +169,22 @@ public final class SpecGenerator {
 		}
 	}
 
-	// getChild returns an empty reader for absent keys. Only unconditional constructor
-	// calls form dangerous cycles. Lists and unpackChild stop at missing input.
-	private void validateConstruction(Model model, Set<Model> active, Set<Model> checked) {
-		if (checked.contains(model)) {
-			return;
-		}
-		active.add(model);
-		if (model.parent != null) {
-			validateConstruction(model.parent, active, checked);
-		}
-		for (final Field field : model.fields) {
-			if (field.type.reference == null) {
-				continue;
-			}
-			Model child = models.get(field.type.reference);
-			if (child != null) {
-				validateContexts(model, field);
+	private String target(TypeElement type, String fallback, boolean root) {
+		try {
+			if (root) {
+				if (type.getAnnotation(SavedEntity.class) == null) return null;
+				type.getAnnotation(SavedEntity.class).value();
 			} else {
-				if (ModelTypes.readerConstructor(field.type.reference) == null) {
-					throw error(trees, field.source, "Referenced model is missing from generation inputs");
-				}
-				final String targetName = field.type.reference.getQualifiedName().toString();
-				child = models.values().stream().filter(m -> (m.businessPackage + "." + m.simpleName()).equals(targetName)).findFirst().orElse(null);
+				if (type.getAnnotation(JavaClass.class) == null) return fallback;
+				type.getAnnotation(JavaClass.class).value();
 			}
-			if (child != null && field.fixed && !field.type.list()) {
-				for (Model target = child; target != null; target = target.parent) {
-					if (active.contains(target)) {
-						throw error(trees, field.source, "Recursive fixed child construction");
-					}
-				}
-				validateConstruction(child, active, checked);
+		} catch (MirroredTypeException literal) {
+			if (root && literal.getTypeMirror().getKind() == javax.lang.model.type.TypeKind.VOID) return fallback;
+			if (literal.getTypeMirror() instanceof DeclaredType d && d.asElement() instanceof TypeElement t && (t.getKind() == ElementKind.CLASS || t.getKind() == ElementKind.RECORD)) {
+				return t.getQualifiedName().toString();
 			}
 		}
-		active.remove(model);
-		checked.add(model);
-	}
-
-	private void validateContexts(Model owner, Field field) {
-		final Model child = models.get(field.type.reference);
-		if (child == null) {
-			throw error(trees, field.source, "Referenced model is missing from generation inputs");
-		}
-		for (final Field required : child.parameters(true)) {
-			if (owner.matchingContexts(required).size() != 1) {
-				throw error(trees, field.source, "Missing or ambiguous constructor context " + required.type.javaType);
-			}
-		}
+		throw error(trees, type, "Expected a business class literal");
 	}
 
 	private Model parse(TypeElement type) {
@@ -166,12 +192,11 @@ public final class SpecGenerator {
 			return models.get(type);
 		}
 		final String specName = type.getSimpleName().toString();
-		final String packageName = ((PackageElement) type.getEnclosingElement()).getQualifiedName().toString();
-		final String rootPackage = rootPackages.stream().filter(root -> packageName.equals(root) || packageName.startsWith(root + "."))
-				.max(Comparator.comparingInt(String::length)).orElseThrow(() -> error(trees, type, "Model package must be within " + rootPackages));
-		final String outputPackage = rootPackage + ".generated" + packageName.substring(rootPackage.length());
+		if (!(type.getEnclosingElement() instanceof PackageElement pkg)) throw error(trees, type, "Expected a top-level model");
+		final String packageName = pkg.getQualifiedName().toString();
+		final String outputPackage = ModelSymbols.generatedPackage(packageName, rootPackages);
 		if (type.getKind() != ElementKind.CLASS || !specName.endsWith("Spec") || specName.equals("Spec") || packageName.isEmpty()) {
-			throw error(trees, type, "Expected a top-level XxxSpec class in a named package; record generation is not implemented yet");
+			throw error(trees, type, "Expected a top-level XxxSpec class in a named package");
 		}
 		if (!type.getInterfaces().isEmpty() || !type.getTypeParameters().isEmpty()) {
 			throw error(trees, type, "Use @JavaImplements for interfaces. Generic models are not supported yet");
@@ -223,7 +248,8 @@ public final class SpecGenerator {
 		if (fields.isEmpty() && parent == null) {
 			throw error(trees, type, "No instance fields");
 		}
-		final Model model = new Model(packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Schema", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
+		final String target = target(type, packageName + "." + specName.substring(0, specName.length() - 4), false);
+		final Model model = new Model(type, target, target(type, target, true), packageName, outputPackage, specName.substring(0, specName.length() - 4) + "Schema", parent, superclass, interfaces, List.copyOf(fields), type.getAnnotation(TsEditable.class) != null);
 		models.put(type, model);
 		return model;
 	}
@@ -238,6 +264,24 @@ public final class SpecGenerator {
 				.allMatch(argument -> javax.lang.model.SourceVersion.isName(argument.trim()));
 	}
 
+	// javac may keep a leading TYPE_USE in the variable modifiers rather than on
+	// the attributed mirror. Resolve annotation symbols at both syntactic sites.
+	private boolean useFields(Element member, List<? extends AnnotationTree> annotations) {
+		for (final AnnotationTree annotation : annotations) {
+			final TreePath path = TreePath.getPath(trees.getPath(member), annotation.getAnnotationType());
+			if (path != null && trees.getElement(path) instanceof TypeElement type && type.getQualifiedName().contentEquals(UseFields.class.getName())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean useFields(Element member, Tree tree) {
+		if (tree instanceof AnnotatedTypeTree annotated) return useFields(member, annotated.getAnnotations());
+		if (tree instanceof ParameterizedTypeTree parameterized) return useFields(member, parameterized.getType());
+		return false;
+	}
+
 	private Field parseField(Element member) {
 		final String name = member.getSimpleName().toString();
 		final SerializedName alias = member.getAnnotation(SerializedName.class);
@@ -245,14 +289,20 @@ public final class SpecGenerator {
 		final Range range = member.getAnnotation(Range.class);
 		final Size size = member.getAnnotation(Size.class);
 		final TsEnum options = member.getAnnotation(TsEnum.class);
-		final ExpressionTree initializer = ((VariableTree) trees.getTree(member)).getInitializer();
+		final VariableTree variable = (VariableTree) trees.getTree(member);
+		final ExpressionTree initializer = variable.getInitializer();
+		final boolean direct = useFields(member, variable.getModifiers().getAnnotations()) || useFields(member, variable.getType());
+		final boolean item = variable.getType() instanceof ParameterizedTypeTree generic
+				&& generic.getTypeArguments().stream().anyMatch(t -> useFields(member, t));
 		if (member.getAnnotation(ConstructorContext.class) != null) {
-			if (alias != null || readDefault != null || initializer != null || range != null || size != null || options != null) {
-				throw error(trees, member, "Constructor context cannot have a key or default");
+			if (member.getAnnotationMirrors().stream().anyMatch(a -> a.getAnnotationType().toString().startsWith(Generate.class.getPackageName() + ".")
+					&& !a.getAnnotationType().toString().equals(ConstructorContext.class.getName())) || direct || item || initializer != null) {
+				throw error(trees, member, "Constructor context cannot have data annotations or an initializer");
 			}
-			return new Field(member, name, null, new ValueType(member.asType().toString(), null, null, null, null, null), true, true, null, null);
+			return new Field(member, name, null, new ValueType(member.asType().toString(), null, null, null, null, null), true, true, null, null, false);
 		}
 		final ValueType type = ModelTypes.resolve(member, trees);
+		if (direct && type.list()) throw error(trees, member, "Place @UseFields on the list element");
 		if (range != null && (!Set.of("Int", "Long", "Double").contains(type.suffix) || !(range.min() <= range.max()))) {
 			throw error(trees, member, "Invalid numeric @Range");
 		}
@@ -286,7 +336,7 @@ public final class SpecGenerator {
 				fallback = initial;
 			}
 		}
-		return new Field(member, name, alias == null ? name : alias.value(), type, fixed, false, initial, fallback);
+		return new Field(member, name, alias == null ? name : alias.value(), type, fixed, false, initial, fallback, direct || item);
 	}
 
 	static IllegalArgumentException error(Trees trees, Element element, String message) {

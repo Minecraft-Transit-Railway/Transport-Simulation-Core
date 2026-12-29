@@ -4,9 +4,11 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaExtends;
 import org.mtr.core.generator.javadsl.Range;
+import org.mtr.core.generator.javadsl.SavedEntity;
 import org.mtr.core.tool.Angle;
 
 @Generate
+@SavedEntity
 @JavaExtends("org.mtr.core.data.NameColorDataBase")
 public class LiftSpec extends NameColorDataBaseSpec {
 

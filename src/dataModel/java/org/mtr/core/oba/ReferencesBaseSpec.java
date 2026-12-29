@@ -4,7 +4,7 @@ import org.mtr.core.generator.javadsl.Final;
 import org.mtr.core.generator.javadsl.Generate;
 
 @Generate
-public class ReferencesBaseSpec {
+public abstract class ReferencesBaseSpec {
 
 	@Final References references;
 }

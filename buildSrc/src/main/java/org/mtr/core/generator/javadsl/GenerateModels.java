@@ -33,6 +33,21 @@ public abstract class GenerateModels extends DefaultTask {
 	@Optional
 	public abstract Property<String> getTypeScriptPackage();
 
+	@Input
+	public abstract Property<Boolean> getPlanOnly();
+
+	@Input
+	public abstract ListProperty<String> getC2sEntries();
+
+	@Input
+	public abstract ListProperty<String> getS2cEntries();
+
+	public GenerateModels() {
+		getPlanOnly().convention(false);
+		getC2sEntries().convention(java.util.List.of());
+		getS2cEntries().convention(java.util.List.of());
+	}
+
 	@OutputDirectory
 	public abstract DirectoryProperty getOutputDirectory();
 
@@ -43,11 +58,11 @@ public abstract class GenerateModels extends DefaultTask {
 	public void generate() throws IOException {
 		final var roots = new java.util.ArrayList<>(getAdditionalRootPackages().getOrElse(java.util.List.of()));
 		roots.add(getRootPackage().get());
-		final var sources = SpecGenerator.generate(
-				getModelSources().getFiles().stream().map(File::toPath).sorted().toList(),
-				getModelClasspath().getFiles().stream().map(File::toPath).toList(),
-				roots, getTypeScriptPackage().getOrNull()
-		);
+		final var inputs = getModelSources().getFiles().stream().map(File::toPath).sorted().toList();
+		final var classpath = getModelClasspath().getFiles().stream().map(File::toPath).toList();
+		final var sources = getPlanOnly().get()
+				? SpecGenerator.plan(inputs, classpath, roots, getC2sEntries().get(), getS2cEntries().get())
+				: SpecGenerator.generate(inputs, classpath, roots, getTypeScriptPackage().getOrNull());
 		final var staging = getTemporaryDir().toPath().resolve("sources");
 		getFiles().delete(spec -> spec.delete(staging));
 		Files.createDirectories(staging);

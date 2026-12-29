@@ -1,34 +1,16 @@
 package org.mtr.core.data;
 
-import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaExtends;
-import org.mtr.core.generator.javadsl.Range;
-import org.mtr.core.generator.javadsl.Size;
+import org.mtr.core.generator.javadsl.Save;
+import org.mtr.core.generator.javadsl.SavePolicy;
+import org.mtr.core.generator.javadsl.SavedEntity;
 
 @Generate
-@JavaExtends("org.mtr.core.data.AreaBase<org.mtr.core.data.Depot, org.mtr.core.data.Siding>")
-public class DepotSpec extends AreaBaseSpec {
+@SavedEntity
+@JavaExtends("org.mtr.core.data.DepotCommon")
+public class DepotSpec extends DepotCommonSpec {
 
-	LongArrayList routeIds;
-
-	@Range(min = 0) long lastGeneratedMillis;
-
-	Depot.GeneratedStatus lastGeneratedStatus;
-
-	long lastGeneratedFailedStartId;
-
-	long lastGeneratedFailedEndId;
-
-	long lastGeneratedFailedSidingCount;
-
-	boolean useRealTime;
-
-	@Range(min = 0) @Size(min = 24, max = 24) LongArrayList frequencies;
-
-	LongArrayList realTimeDepartures;
-
-	boolean repeatInfinitely;
-
-	long cruisingAltitude = 256;
+	@Save(SavePolicy.TRACKED_DEFERRED) ObjectArrayList<PathData> path;
 }

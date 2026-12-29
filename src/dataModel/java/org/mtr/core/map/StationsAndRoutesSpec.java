@@ -2,8 +2,10 @@ package org.mtr.core.map;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.JavaClass;
 
 @Generate
+@JavaClass(StationAndRoutes.class)
 public class StationsAndRoutesSpec {
 
 	ObjectArrayList<Station> stations;

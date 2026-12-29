@@ -78,9 +78,11 @@ publishing {
 
 // Let the IDE and the generator resolve the same declarations without compiling them into main.
 val modelSymbols = tasks.register<GenerateModelSymbols>("generateModelSymbols") {
+	declarations.from(fileTree("src/dataModel/java") { include("**/*.java") })
+	rootPackages.set(listOf("org.mtr.core", "org.mtr.legacy"))
 	businessSources.from(fileTree("src/main/java/org/mtr") {
 		include("core/data/*.java", "core/oba/*.java", "core/operation/*.java", "core/map/*.java",
-			"core/integration/*.java", "legacy/data/*.java", "core/tool/Angle.java", "core/serializer/ReaderBase.java")
+			"core/integration/*.java", "legacy/data/*.java", "core/tool/Angle.java")
 	})
 	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/symbols/java"))
 }
@@ -102,6 +104,15 @@ fun GenerateModels.configureCoreModels() {
 	rootPackage.set("org.mtr.core")
 	additionalRootPackages.add("org.mtr.legacy")
 }
+tasks.register<GenerateModels>("planModels") {
+	configureCoreModels()
+	planOnly.set(true)
+	c2sEntries.add("org.mtr.core.operation.UpdateDataRequest")
+	s2cEntries.addAll(listOf("DataResponse", "ListDataResponse", "UpdateDataResponse", "NearbyAreasResponse", "DynamicDataResponse")
+		.map { "org.mtr.core.operation.$it" })
+	outputDirectory.set(layout.buildDirectory.dir("reports/dataModel"))
+}
+
 val generateModels = tasks.register<GenerateModels>("generateModels") {
 	configureCoreModels()
 	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/main/java"))

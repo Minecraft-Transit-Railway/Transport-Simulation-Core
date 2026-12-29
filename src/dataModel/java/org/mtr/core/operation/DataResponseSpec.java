@@ -2,12 +2,12 @@ package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import org.mtr.core.data.Depot;
-import org.mtr.core.data.Home;
-import org.mtr.core.data.Landmark;
+import org.mtr.core.data.DepotCommon;
+import org.mtr.core.data.HomeCommon;
+import org.mtr.core.data.LandmarkCommon;
 import org.mtr.core.data.Platform;
 import org.mtr.core.data.Rail;
-import org.mtr.core.data.Siding;
+import org.mtr.core.data.SidingCommon;
 import org.mtr.core.data.SimplifiedRoute;
 import org.mtr.core.data.Station;
 import org.mtr.core.generator.javadsl.Generate;
@@ -23,7 +23,7 @@ public class DataResponseSpec {
 
 	LongArrayList platformsToKeep;
 
-	ObjectArrayList<Siding> sidings;
+	ObjectArrayList<SidingCommon> sidings;
 
 	LongArrayList sidingsToKeep;
 
@@ -31,7 +31,7 @@ public class DataResponseSpec {
 
 	LongArrayList simplifiedRoutesToKeep;
 
-	ObjectArrayList<Depot> depots;
+	ObjectArrayList<DepotCommon> depots;
 
 	LongArrayList depotsToKeep;
 
@@ -39,11 +39,11 @@ public class DataResponseSpec {
 
 	ObjectArrayList<String> railsToKeep;
 
-	ObjectArrayList<Home> homes;
+	ObjectArrayList<HomeCommon> homes;
 
 	LongArrayList homesToKeep;
 
-	ObjectArrayList<Landmark> landmarks;
+	ObjectArrayList<LandmarkCommon> landmarks;
 
 	LongArrayList landmarksToKeep;
 }

@@ -3,7 +3,6 @@ package org.mtr.core.generator.javadsl;
 import org.mtr.core.generator.javadsl.SpecGenerator.Field;
 import org.mtr.core.generator.javadsl.SpecGenerator.Model;
 
-import javax.lang.model.element.TypeElement;
 import javax.lang.model.util.Elements;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -14,7 +13,7 @@ final class LegacyJavaWriter {
 	private LegacyJavaWriter() {
 	}
 
-	static String render(Model model, Elements elements, Map<TypeElement, Model> models) {
+	static String render(Model model, Elements elements, ModelIndex index) {
 		final StringBuilder source = new StringBuilder();
 		source.append("package ").append(model.packageName()).append(";\n\n")
 				.append("import org.mtr.core.serializer.ReaderBase;\n")
@@ -80,9 +79,11 @@ final class LegacyJavaWriter {
 
 			final String key = elements.getConstantExpression(field.key());
 			final String suffix = type.suffix();
-			final Model child = models.get(type.reference());
-			if (type.reference() != null && child == null) {
-				for (final String context : ModelTypes.readerConstructor(type.reference())) {
+			final Model child = type.reference() == null ? null : index.reference(field).model();
+			if (child != null) {
+				for (final Field required : child.parameters(true)) {
+					if (model.matchingContexts(required).size() == 1) continue;
+					final String context = required.type().javaType();
 					methods.append("\n\tprotected abstract %s %s();\n".formatted(context, parameterMethod(field, context)));
 				}
 			}
@@ -156,17 +157,13 @@ final class LegacyJavaWriter {
 	}
 
 	private static String constructChild(Model owner, Field field, Model child, String reader) {
-		if (child == null) {
-			final var target = field.type().reference();
-			final String arguments = ModelTypes.readerConstructor(target).stream()
-					.map(context -> ", " + parameterMethod(field, context) + "()").collect(Collectors.joining());
-			return "new " + target.getQualifiedName() + "(" + reader + arguments + ")";
-		}
 		final String arguments = child.parameters(true).stream()
-				.map(required -> ", " + (field.fixed() && !field.type().list() ? "" : "this.") + owner.matchingContexts(required).get(0).name())
-				.collect(Collectors.joining());
-		final String type = field.type().reference().getQualifiedName().toString();
-		return "new " + type.substring(0, type.length() - 4) + "(" + reader + arguments + ")";
+				.map(required -> {
+					final var matches = owner.matchingContexts(required);
+					if (matches.size() != 1) return ", " + parameterMethod(field, required.type().javaType()) + "()";
+					return ", " + (field.fixed() && !field.type().list() ? "" : "this.") + matches.getFirst().name();
+				}).collect(Collectors.joining());
+		return "new " + child.businessName() + "(" + reader + arguments + ")";
 	}
 
 	private static String decode(Field field, String input, String fallback) {

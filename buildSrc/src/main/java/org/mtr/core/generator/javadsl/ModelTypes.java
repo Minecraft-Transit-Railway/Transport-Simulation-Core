@@ -8,9 +8,7 @@ import org.mtr.core.generator.javadsl.SpecGenerator.ValueType;
 import javax.lang.model.element.*;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
-import java.util.List;
 import java.util.Map;
 
 import static org.mtr.core.generator.javadsl.SpecGenerator.error;
@@ -52,7 +50,7 @@ final class ModelTypes {
 	}
 
 	private static ValueType single(Element member, TypeMirror type, Trees trees) {
-		final String name = type.toString();
+		final String name = type instanceof DeclaredType d ? ((TypeElement) d.asElement()).getQualifiedName().toString() : type.getKind().name().toLowerCase(java.util.Locale.ROOT);
 		final String fallback = switch (name) {
 			case "boolean" -> "false";
 			case "int", "long", "double" -> "0";
@@ -71,31 +69,11 @@ final class ModelTypes {
 			if (target.getAnnotation(Generate.class) != null && name.endsWith("Spec")) {
 				return new ValueType(name.substring(0, name.length() - 4), "Child", null, null, target, null);
 			}
-			if (declared.getTypeArguments().isEmpty() && readerConstructor(target) != null) {
+			if (declared.getTypeArguments().isEmpty()) {
 				return new ValueType(name, "Child", null, null, target, null);
 			}
 		}
 		throw error(trees, member, "Unsupported field type " + type);
-	}
-
-	// Some legacy payloads (Passenger and Vehicle) deliberately use the reader-only overload.
-	static List<String> readerConstructor(TypeElement type) {
-		List<String> best = null;
-		for (final var constructor : ElementFilter.constructorsIn(type.getEnclosedElements())) {
-			final var params = constructor.getParameters();
-			if (!constructor.getModifiers().contains(Modifier.PUBLIC) || params.isEmpty()
-					|| !params.get(0).asType().toString().equals("org.mtr.core.serializer.ReaderBase")) {
-				continue;
-			}
-			final var contexts = params.stream().skip(1).map(p -> p.asType().toString()).toList();
-			if (contexts.isEmpty()) {
-				return contexts;
-			}
-			if (contexts.size() == 1 && (contexts.get(0).equals("org.mtr.core.data.Data") || contexts.get(0).equals("org.mtr.resource.ResourceProvider"))) {
-				best = contexts;
-			}
-		}
-		return best;
 	}
 
 	static String initializer(Element member, ExpressionTree expression, ValueType type, Trees trees, Elements elements) {

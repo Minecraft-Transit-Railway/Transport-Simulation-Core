@@ -4,10 +4,15 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Final;
 import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.GenerateRequestDto;
 import org.mtr.core.generator.javadsl.JavaExtends;
+import org.mtr.core.generator.javadsl.NoC2S;
+import org.mtr.core.generator.javadsl.SavedEntity;
 import org.mtr.core.tool.Angle;
 
 @Generate
+@SavedEntity
+@GenerateRequestDto
 @JavaExtends("org.mtr.core.data.TwoPositionsBase")
 public class RailSpec {
 
@@ -65,9 +70,9 @@ public class RailSpec {
 
 	@Final boolean canHaveSignal;
 
-	LongArrayList signalColors;
+	@NoC2S LongArrayList signalColors;
 
 	@Final TransportMode transportMode;
 
-	boolean stylesMigratedLegacy;
+	@NoC2S boolean stylesMigratedLegacy;
 }

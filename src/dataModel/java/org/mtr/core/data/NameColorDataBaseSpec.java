@@ -3,12 +3,13 @@ package org.mtr.core.data;
 import org.mtr.core.generator.javadsl.ConstructorContext;
 import org.mtr.core.generator.javadsl.Final;
 import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.Id;
 import org.mtr.core.generator.javadsl.Range;
 
 @Generate
-public class NameColorDataBaseSpec {
+public abstract class NameColorDataBaseSpec {
 
-	@Final long id = new java.util.Random().nextLong();
+	@Id @Final long id = new java.util.Random().nextLong();
 
 	@Final TransportMode transportMode;
 
