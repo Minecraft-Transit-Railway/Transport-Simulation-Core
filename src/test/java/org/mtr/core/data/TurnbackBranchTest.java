@@ -76,10 +76,10 @@ final class TurnbackBranchTest {
 		}
 
 		void installSignals(Position... returnSignals) {
-			simulator.pathSignals.add(new SignalLocation(node(130), Angle.E));
-			simulator.pathSignals.add(new SignalLocation(junction, Angle.E));
-			simulator.pathSignals.add(new SignalLocation(junction, Angle.W));
-			for (Position position : returnSignals) simulator.pathSignals.add(new SignalLocation(position, Angle.W));
+			simulator.pathSignals.set(new SignalLocation(node(130), Angle.E), false);
+			simulator.pathSignals.set(new SignalLocation(junction, Angle.E), false);
+			simulator.pathSignals.set(new SignalLocation(junction, Angle.W), false);
+			for (Position position : returnSignals) simulator.pathSignals.set(new SignalLocation(position, Angle.W), false);
 		}
 
 		double head() { return readVehicleNumber(train, "railProgress"); }
@@ -164,6 +164,7 @@ final class TurnbackBranchTest {
 	@Test void shortTurnbackMatchesLegacyPlacementAndPublishesTheNewBodyImmediately() throws Exception {
 		for (boolean pbs : new boolean[]{false, true}) {
 			final Branch b = new Branch(4);
+			b.line.depot.setUsePathBasedSignaling(pbs);
 			if (pbs) b.installSignals();
 			b.arrive(50);
 			assertNotNull(b.body(4));

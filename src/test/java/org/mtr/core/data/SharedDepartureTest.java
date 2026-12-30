@@ -43,11 +43,10 @@ final class SharedDepartureTest {
 			connect(simulator, node(196, 0), node(end, 0));
 			connect(simulator, node(end, 0), node(300, 0));
 			place(simulator, SidingPathInputTest.savedRail(300, 350, false));
-			simulator.pathSignals.add(new SignalLocation(node(end, 0), Angle.E));
+			simulator.pathSignals.set(new SignalLocation(node(end, 0), Angle.E), false);
 			for (int x : signals) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.add(signal);
-				simulator.movingBlockEntrances.add(signal);
+				simulator.pathSignals.set(signal, true);
 			}
 			exit = rail(end, 300);
 			color(node(end, 0), node(300, 0), 9);

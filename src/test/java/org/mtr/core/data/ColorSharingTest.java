@@ -39,8 +39,7 @@ final class ColorSharingTest {
 			place(simulator, SidingPathInputTest.savedRail(760, 800, false));
 			for (int x : new int[]{A, B, C}) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.add(signal);
-				if (x != C) simulator.movingBlockEntrances.add(signal);
+				simulator.pathSignals.set(signal, x != C);
 			}
 			color(9, C, 760);
 			color(10, 530, C);
@@ -51,7 +50,7 @@ final class ColorSharingTest {
 			connect(simulator, node(530, 20), node(690, 20));
 			connect(simulator, node(690, 20), node(810, 0));
 			place(simulator, SidingPathInputTest.savedRail(810, 850, false));
-			simulator.pathSignals.add(new SignalLocation(node(690, 20), Angle.E));
+			simulator.pathSignals.set(new SignalLocation(node(690, 20), Angle.E), false);
 		}
 
 		void dummy(int from, int to) {
@@ -185,7 +184,7 @@ final class ColorSharingTest {
 			line.color(7, 330, end);
 			line.dummy(330, B);
 			line.color(7, B, 530);
-			if (!share) line.simulator.movingBlockEntrances.remove(new SignalLocation(node(A, 0), Angle.E));
+			if (!share) line.simulator.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), false);
 			line.start(800);
 			line.advanceTo(1300);
 			if (share && end == 355) {

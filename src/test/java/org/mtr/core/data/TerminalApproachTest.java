@@ -40,8 +40,7 @@ final class TerminalApproachTest {
 			place(simulator, SidingPathInputTest.savedRail(540, 580, false));
 			for (int x : eastboundSignals) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.add(signal);
-				if (x == merge || x == secondNode) simulator.movingBlockEntrances.add(signal);
+				simulator.pathSignals.set(signal, x == merge || x == secondNode);
 			}
 			color(7, node(130, 24), node(220, 0));
 			color(7, node(220, 0), node(300, 0));
@@ -112,7 +111,7 @@ final class TerminalApproachTest {
 	@Test void aFollowerCanReserveTheReturnPathBeforeItMoves() throws Exception {
 		for (boolean share : new boolean[]{false, true}) {
 			final Line line = new Line(180, 184, 180, 184, 470);
-			if (!share) line.simulator.movingBlockEntrances.remove(new SignalLocation(node(184, 0), Angle.E));
+			if (!share) line.simulator.pathSignals.set(new SignalLocation(node(184, 0), Angle.E), false);
 			line.start(600050); // Keep the simple service out of the experiment.
 			// D is a real signal. The terminal platform after D is still exclusive.
 			line.advanceTo(share ? 783 : 812);

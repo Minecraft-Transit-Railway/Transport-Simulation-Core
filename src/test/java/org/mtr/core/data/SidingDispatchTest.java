@@ -28,8 +28,9 @@ final class SidingDispatchTest {
 		final Vehicle train;
 
 		Dispatch(boolean pathBased, long... departures) throws Exception {
+			line.depot.setUsePathBasedSignaling(pathBased);
 			if (pathBased) {
-				for (final int x : new int[]{130, 140, 180}) simulator.pathSignals.add(new SignalLocation(node(x), Angle.E));
+				for (final int x : new int[]{130, 140, 180}) simulator.pathSignals.set(new SignalLocation(node(x), Angle.E), false);
 			}
 			siding.setUnlimitedVehicles(true);
 			assertTrue(siding.getIsUnlimited());
@@ -247,9 +248,9 @@ final class SidingDispatchTest {
 					0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(),
 					80, 80, false, false, true, false, true, TRAIN));
 			assertEquals(2, simulator.sidings.size());
-			if (signalAtMerge) simulator.pathSignals.add(new SignalLocation(node(100), Angle.E));
-			simulator.pathSignals.add(new SignalLocation(node(130), Angle.E));
-			simulator.pathSignals.add(new SignalLocation(node(180), Angle.E));
+			if (signalAtMerge) simulator.pathSignals.set(new SignalLocation(node(100), Angle.E), false);
+			simulator.pathSignals.set(new SignalLocation(node(130), Angle.E), false);
+			simulator.pathSignals.set(new SignalLocation(node(180), Angle.E), false);
 			line.findMainRoute();
 			final ObjectArrayList<Vehicle> trains = new ObjectArrayList<>();
 			for (Siding siding : simulator.sidings) {

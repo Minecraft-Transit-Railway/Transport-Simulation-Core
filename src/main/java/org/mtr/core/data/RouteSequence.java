@@ -47,7 +47,7 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 		return (exitNumber - 1 - firstRepeatedBlockIndex) / (blocks.size() - firstRepeatedBlockIndex);
 	}
 
-	static RouteSequence compile(Simulator simulator, VehiclePathLayout layout) {
+	static RouteSequence compile(Simulator simulator, VehiclePathLayout layout, Map<SignalLocation, Boolean> pathSignals) {
 		final List<RouteBlock> blocks = new ArrayList<>();
 		final List<Rail> rails = new ArrayList<>();
 		final Map<TrainSignaling.ConflictResource, Integer> lastSections = new HashMap<>();
@@ -70,12 +70,11 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 			final boolean forcedStop = next == count || path.isOppositeRail(layout.path().get(next));
 			if (!rail.indexRouteResources(lastSections, rails.size())) singleVisitPerResource = false;
 			rails.add(rail);
-			if (!forcedStop && !simulator.pathSignals.contains(exit)) continue;
-			final boolean virtualEntrance = !simulator.pathSignals.contains(entrance);
+			if (!forcedStop && !pathSignals.containsKey(exit)) continue;
+			final Boolean allowFollowingAtEntrance = pathSignals.get(entrance);
 			// A repeated rail or a separated second visit to the same group excludes the entire block.
-			final boolean allowsFollowing = !virtualEntrance && !forcedStop && simulator.movingBlockEntrances.contains(entrance) &&
-					singleVisitPerResource;
-			blocks.add(new RouteBlock(new EndpointPair(entrance, virtualEntrance, exit), step, forcedStop, allowsFollowing, List.copyOf(rails), Map.copyOf(lastSections)));
+			final boolean allowsFollowing = Boolean.TRUE.equals(allowFollowingAtEntrance) && !forcedStop && singleVisitPerResource;
+			blocks.add(new RouteBlock(new EndpointPair(entrance, allowFollowingAtEntrance == null, exit), step, forcedStop, allowsFollowing, List.copyOf(rails), Map.copyOf(lastSections)));
 			if (step >= count) break;
 			if (repeats && index >= restart && firstRepeatedBlock < 0) firstRepeatedBlock = blocks.size();
 			rails.clear();

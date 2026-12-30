@@ -20,7 +20,7 @@ final class SharedRouteTest {
 	private static final int A = 210, B = 450, C = 690;
 	private static final double LENGTH = 40;
 
-	private enum Layout { PLAIN, COLORED, THREE_TRAINS, DIVERGING }
+	private enum Layout { PLAIN, COLORED, THREE_TRAINS, DIVERGING, CHANGE_FOLLOWING }
 
 	// The siding paths have different distances to A. Compare positions from A onwards only.
 	private final class Line {
@@ -54,12 +54,11 @@ final class SharedRouteTest {
 				connect(simulator, node(530, 20), node(690, 20));
 				connect(simulator, node(690, 20), node(810, 0));
 				place(simulator, SidingPathInputTest.savedRail(810, 850, false));
-				simulator.pathSignals.add(new SignalLocation(node(690, 20), Angle.E));
+				simulator.pathSignals.set(new SignalLocation(node(690, 20), Angle.E), false);
 			}
 			for (int x : new int[]{A, B, C}) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.add(signal);
-				if (share && x != C) simulator.movingBlockEntrances.add(signal);
+				simulator.pathSignals.set(signal, share && x != C);
 			}
 			// A separately blockable exit beyond the two sharing sections.
 			final SignalModification exit = new SignalModification(node(C, 0), node(760, 0), false);
@@ -72,6 +71,7 @@ final class SharedRouteTest {
 			}
 			((Data) simulator).setCurrentMillis(1000);
 			leader = schedule(simulator, 0, 1050, 130, 800);
+			if (layout == Layout.CHANGE_FOLLOWING) simulator.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), !share);
 			follower = schedule(simulator, 20, 5050, 130, layout == Layout.DIVERGING ? 850 : 800);
 			third = withThirdTrain ? schedule(simulator, 40, 9050, 130, 800) : null;
 			if (third != null) third.simulate(50, trainPositionFrames(simulator), null);
@@ -324,10 +324,21 @@ final class SharedRouteTest {
 			line.advance(500);
 			final var second = line.authority(line.follower);
 			final SignalLocation entrance = new SignalLocation(node(A, 0), Angle.E);
-			if (enabled) line.simulator.movingBlockEntrances.remove(entrance);
-			else line.simulator.movingBlockEntrances.add(entrance);
+			line.simulator.pathSignals.set(entrance, !enabled);
 			line.putLeaderTailAt(A + 8);
 			assertEquals(enabled, second.tryNextBlock());
+		}
+	}
+
+	@Test void bothPublishedPlansMustPermitFollowingEvenAfterAnotherEdit() throws Exception {
+		for (boolean leaderAllows : new boolean[]{true, false}) {
+			final Line line = new Line(leaderAllows, false, Layout.CHANGE_FOLLOWING);
+			line.simulator.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), true);
+			line.advance(500);
+			line.putLeaderTailAt(A + 8);
+			assertFalse(line.authority(line.follower).tryNextBlock());
+			for (int i = 0; i < 800 && line.head(line.follower) < A; i++) line.tick();
+			assertTrue(line.head(line.follower) >= A);
 		}
 	}
 

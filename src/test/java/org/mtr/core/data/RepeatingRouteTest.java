@@ -52,8 +52,7 @@ final class RepeatingRouteTest {
 			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(620, 660, false));
 			for (int i : signals) {
 				final SignalLocation signal = new SignalLocation(nodes[i], directions[i]);
-				sim.pathSignals.add(signal);
-				sim.movingBlockEntrances.add(signal);
+				sim.pathSignals.set(signal, true);
 			}
 			double distance = 0;
 			for (int i = 0; i < 9; i++) distance += rail(i).railMath.getLength();
@@ -64,7 +63,7 @@ final class RepeatingRouteTest {
 		// These spacing tests need a fixed obstruction beyond the seam, even in busy traffic.
 		void makeExitExclusive() {
 			color(1);
-			sim.movingBlockEntrances.remove(new SignalLocation(nodes[1], directions[1]));
+			sim.pathSignals.set(new SignalLocation(nodes[1], directions[1]), false);
 		}
 
 		void color(int index) {
@@ -87,13 +86,14 @@ final class RepeatingRouteTest {
 			return train(z, departure, true);
 		}
 
-		Vehicle train(int z, long departure, boolean repeat) throws Exception {
+		Siding generateSiding(int z, boolean repeat, boolean usePathBasedSignaling) {
 			final Position start = new Position(0, 0, z);
 			final Siding siding = sim.sidings.stream().filter(s -> s.containsPos(start)).findFirst().orElseThrow();
 			final Depot.Fields fields = new Depot.Fields();
 			fields.id = z + 100;
 			fields.transportMode = TransportMode.TRAIN;
 			final Depot depot = new Depot(fields, sim);
+			depot.setUsePathBasedSignaling(usePathBasedSignaling);
 			depot.setRepeatInfinitely(repeat);
 			depot.setUseRealTime(true);
 			((SidingCommon) siding).bindArea(depot);
@@ -122,6 +122,11 @@ final class RepeatingRouteTest {
 			siding.generateRoute(platform, repeat ? null : terminal, 1, 0);
 			for (int i = 0; i < 100 && siding.getSignalingPlan() == null; i++) siding.tick();
 			assertNotNull(siding.getSignalingPlan());
+			return siding;
+		}
+
+		Vehicle train(int z, long departure, boolean repeat) throws Exception {
+			final Siding siding = generateSiding(z, repeat, expectedStatus == SidingSignalingPlan.Status.PATH_BASED);
 			assertEquals(expectedStatus, siding.getSignalingPlan().status());
 			siding.startGeneratingDepartures();
 			assertTrue(siding.addDeparture(departure));
@@ -168,7 +173,7 @@ final class RepeatingRouteTest {
 			TrainSimulationTestSupport.connect(sim, new Position(130, 0, -40), node(1080));
 			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(1080, 1120, false));
 			TrainSimulationTestSupport.connect(sim, start, from);
-			sim.pathSignals.add(new SignalLocation(end, Angle.E));
+			sim.pathSignals.set(new SignalLocation(end, Angle.E), false);
 			for (Position[] pair : new Position[][]{{start, end}, {start, from}, {from, to}}) {
 				final SignalModification color = new SignalModification(pair[0], pair[1], false);
 				color.putColorToAdd(7);
@@ -269,6 +274,25 @@ final class RepeatingRouteTest {
 		assertEquals(0, line.position(first), 1E-6);
 		assertFalse(line.authority(first).tryNextBlock());
 		assertFalse(line.rail(0).isPathProtected());
+	}
+
+	@Test void aFeederSignalCannotDispatchAnUnsignaledRepeat() throws Exception {
+		final Circuit line = new Circuit(40);
+		line.sim.pathSignals.set(new SignalLocation(new Position(80, 0, 20), Angle.E), false);
+		final Siding siding = line.generateSiding(20, true, true);
+		final var plan = siding.getSignalingPlan();
+		assertEquals(1, plan.signalPassages().size());
+		assertEquals(SidingSignalingPlan.Status.NO_REPEAT_BOUNDARY, plan.status());
+		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, siding.getArea().getLastGeneratedStatus());
+		assertFalse(siding.addDeparture(1050));
+		siding.simulateVehicles(50, null);
+		final var vehicles = new ObjectArrayList<Vehicle>();
+		siding.iterateVehicles(vehicles::add);
+		final Vehicle train = vehicles.getFirst();
+		assertFalse(train.tryStartUp(0, 1050, trainPositionFrames(line.sim)));
+		line.tick();
+		assertFalse(train.getIsOnRoute());
+		assertNull(line.authority(train));
 	}
 
 	@Test void simpleTrainReportsThePreviousLapInsteadOfTheDepotApproach() throws Exception {

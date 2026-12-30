@@ -37,6 +37,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	@Nullable
 	private PathData defaultPathData;
 	private @Nullable SidingSignalingPlan signalingPlan;
+	private PathSignalConfiguration.@Nullable Snapshot pendingPathSignals;
 	private double timeOffsetForRepeating;
 
 	private final ObjectArrayList<SidingPathFinder<Siding, Platform>> sidingPathFinderSidingToMainRoute = new ObjectArrayList<>();
@@ -133,12 +134,12 @@ public final class Siding extends SidingSchema implements Utilities {
 	/** Bind saved vehicles only after the path calculation has cleared the live map. */
 	public void init() {
 		final Depot area = getArea();
-		if (initialized || area == null || tick() || defaultPathData == null) {
+		if (initialized || area == null || tick() || defaultPathData == null || pendingPathSignals != null) {
 			return;
 		}
 		// tick() can have completed path generation before it resolved the parking rail.
 		if (signalingPlan == null) {
-			generatePathDistancesAndTimeSegments();
+			generatePathDistancesAndTimeSegments(currentPathSignals());
 		}
 		if (pendingVehicles != null) {
 			for (final VehicleSchema.Fields fields : pendingVehicles) {
@@ -182,14 +183,30 @@ public final class Siding extends SidingSchema implements Utilities {
 		vehicleIdMap.clear();
 	}
 
+	private PathSignalConfiguration.Snapshot currentPathSignals() {
+		final Depot depot = getArea();
+		return data instanceof Simulator simulator && depot != null ? simulator.pathSignals.snapshot(depot.getUsePathBasedSignaling()) : PathSignalConfiguration.Snapshot.SIMPLE;
+	}
+
 	public void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, long cruisingAltitude) {
-		signalingPlan = null;
-		clearActiveVehicles();
+		generateRoute(firstPlatform, lastPlatform, stopIndex, currentPathSignals());
+	}
+
+	void cancelRouteGeneration() {
+		pendingPathSignals = null;
 		pathSidingToMainRoute.clear();
 		pathMainRouteToSiding.clear();
 		sidingPathFinderSidingToMainRoute.clear();
-		sidingPathFinderSidingToMainRoute.add(new SidingPathFinder<>(data, this, firstPlatform, -1));
 		sidingPathFinderMainRouteToSiding.clear();
+	}
+
+	void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, PathSignalConfiguration.Snapshot pathSignals) {
+		cancelRouteGeneration();
+		signalingPlan = null;
+		clearActiveVehicles();
+		departures.clear();
+		pendingPathSignals = pathSignals;
+		sidingPathFinderSidingToMainRoute.add(new SidingPathFinder<>(data, this, firstPlatform, -1));
 		if (lastPlatform != null) {
 			sidingPathFinderMainRouteToSiding.add(new SidingPathFinder<>(data, lastPlatform, this, stopIndex));
 		}
@@ -324,7 +341,7 @@ public final class Siding extends SidingSchema implements Utilities {
 
 	public boolean addDeparture(long departure) {
 		final Depot area = getArea();
-		if (getIsManual()) {
+		if (getIsManual() || hasInvalidSignalingPlan()) {
 			return false;
 		} else if (getIsUnlimited()) {
 			departures.add(departure);
@@ -658,6 +675,10 @@ public final class Siding extends SidingSchema implements Utilities {
 		return -1;
 	}
 
+	private boolean hasInvalidSignalingPlan() {
+		return signalingPlan != null && !signalingPlan.canDispatch();
+	}
+
 	/**
 	 * Should only be called after a path is generated, whether successful or not.
 	 */
@@ -668,8 +689,10 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 		if (sidingPathFinderSidingToMainRoute.isEmpty() && sidingPathFinderMainRouteToSiding.isEmpty()) {
 			writePathCache();
-			generatePathDistancesAndTimeSegments();
+			generatePathDistancesAndTimeSegments(pendingPathSignals);
+			pendingPathSignals = null;
 			if (area != null) {
+				if (hasInvalidSignalingPlan()) area.sidingPathGenerationFailed();
 				area.finishGeneratingPath(id);
 			}
 		}
@@ -780,7 +803,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	/**
 	 * After a path is set, generate the distance and time values. Should only be called during initialisation and after a path is generated.
 	 */
-	private void generatePathDistancesAndTimeSegments() {
+	private void generatePathDistancesAndTimeSegments(PathSignalConfiguration.Snapshot pathSignals) {
 		signalingPlan = null;
 		final Depot area = getArea();
 		clearActiveVehicles();
@@ -797,7 +820,10 @@ public final class Siding extends SidingSchema implements Utilities {
 			final boolean overlappingFromRepeating = SidingPathFinder.overlappingPaths(pathMainRoute, pathMainRoute);
 			final double totalVehicleLength = getTotalVehicleLength(vehicleCars);
 
-			if (SidingPathFinder.overlappingPaths(pathSidingToMainRoute, pathMainRoute)) {
+			// The first platform may be stored at the end of the siding leg. It still belongs to the main route.
+			final boolean sharedFirstRail = SidingPathFinder.overlappingPaths(pathSidingToMainRoute, pathMainRoute);
+			final int firstMainRailIndex = pathSidingToMainRoute.size() - (sharedFirstRail ? 1 : 0);
+			if (sharedFirstRail) {
 				final PathData pathData = pathMainRoute.removeFirst();
 				if (area.getRepeatInfinitely() && !overlappingFromRepeating) {
 					pathMainRoute.add(pathData);
@@ -952,7 +978,8 @@ public final class Siding extends SidingSchema implements Utilities {
 			if (transportMode == TransportMode.TRAIN && data instanceof Simulator simulator) {
 				final VehiclePathLayout vehiclePath = VehiclePathLayout.fromCompleteSegments(pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, area.getRepeatInfinitely());
 				if (vehiclePath != null) {
-					signalingPlan = SidingSignalingPlan.compile(simulator, vehiclePath);
+					final int mainRouteEndIndex = pathSidingToMainRoute.size() + pathMainRoute.size();
+					signalingPlan = SidingSignalingPlan.compile(simulator, vehiclePath, pathSignals, firstMainRailIndex, mainRouteEndIndex);
 				}
 			}
 		}

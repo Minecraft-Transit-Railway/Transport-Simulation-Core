@@ -32,7 +32,7 @@ final class RouteLockingTest {
 
 		Network() {
 			SidingPathInputTest.placeOrdinaryRail(simulator, 210, 300);
-			for (int x : new int[]{130, 140, 180, 210, 430}) simulator.pathSignals.add(new SignalLocation(node(x), Angle.E));
+			for (int x : new int[]{130, 140, 180, 210, 430}) simulator.pathSignals.set(new SignalLocation(node(x), Angle.E), false);
 		}
 
 		void color(int from, int to, int color) {
@@ -221,7 +221,7 @@ final class RouteLockingTest {
 	@Test void realSimpleVehicleSeesRemotePbsOnTheFirstDeploymentProbe() {
 		final Network network = new Network();
 		network.connectConflict();
-		network.simulator.pathSignals.remove(network.second.signal);
+		network.second.depot.setUsePathBasedSignaling(false);
 		final MovementAuthority first = network.arrive();
 		assertTrue(first.tryDeparture(130, 210, 210));
 		network.second.findMainRoute();
@@ -281,12 +281,12 @@ final class RouteLockingTest {
 		org.mtr.core.path.SidingPathFinder.generatePathDataDistances(departure, 0);
 		org.mtr.core.path.SidingPathFinder.generatePathDataDistances(ring, 100);
 		final VehiclePathLayout layout = VehiclePathLayout.fromCompleteSegments(departure, ring, new ObjectArrayList<>(), true);
-		simulator.pathSignals.add(new SignalLocation(node(80), Angle.E));
-		assertEquals(SidingSignalingPlan.Status.NO_REPEAT_BOUNDARY, SidingSignalingPlan.compile(simulator, layout).status());
+		simulator.pathSignals.set(new SignalLocation(node(80), Angle.E), false);
+		assertEquals(SidingSignalingPlan.Status.NO_REPEAT_BOUNDARY, SidingSignalingPlan.compile(simulator, layout, simulator.pathSignals.snapshot(true), departure.size(), layout.physicalRailCount()).status());
 		simulator.pathSignals.clear();
 		final SignalLocation signal = new SignalLocation(nodes[1], Angle.S);
-		simulator.pathSignals.add(signal);
-		final RouteSequence routes = SidingSignalingPlan.compile(simulator, layout).routes();
+		simulator.pathSignals.set(signal, false);
+		final RouteSequence routes = SidingSignalingPlan.compile(simulator, layout, simulator.pathSignals.snapshot(true), departure.size(), layout.physicalRailCount()).routes();
 		assertNotNull(routes);
 		assertEquals(2, routes.blocks().size());
 		assertEquals(3, routes.endingAt(1).rails().size());
@@ -324,6 +324,7 @@ final class RouteLockingTest {
 		final Depot.Fields depotFields = new Depot.Fields();
 		depotFields.id = 66;
 		depotFields.transportMode = TransportMode.TRAIN;
+		depotFields.usePathBasedSignaling = true;
 		final Depot depot = new Depot(depotFields, simulator);
 		depot.setRepeatInfinitely(true);
 		depot.getPath().addAll(ring);
@@ -413,6 +414,7 @@ final class RouteLockingTest {
 		final Depot.Fields depotFields = new Depot.Fields();
 		depotFields.id = id + 1;
 		depotFields.transportMode = TransportMode.TRAIN;
+		depotFields.usePathBasedSignaling = true;
 		final Depot depot = new Depot(depotFields, network.simulator);
 		depot.getPath().addAll(path(network, mainRoute));
 		depot.writePathCache();
@@ -428,9 +430,8 @@ final class RouteLockingTest {
 		final Network network = new Network();
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 100, 180);
 		network.simulator.pathSignals.clear();
-		network.simulator.pathSignals.add(new SignalLocation(node(100), Angle.E));
-		network.simulator.pathSignals.add(new SignalLocation(node(180), Angle.E));
-		network.simulator.movingBlockEntrances.add(new SignalLocation(node(100), Angle.E));
+		network.simulator.pathSignals.set(new SignalLocation(node(100), Angle.E), true);
+		network.simulator.pathSignals.set(new SignalLocation(node(180), Angle.E), false);
 		final MovementAuthority direct = startVia(network, 71, 100, 180, 210);
 		final MovementAuthority indirect = startVia(network, 73, 100, 130, 140, 180, 210);
 		assertTrue(direct.tryNextBlock());
@@ -450,7 +451,7 @@ final class RouteLockingTest {
 	@Test void nullFrameInstantDeploymentCurrentlySkipsTheOrdinaryEntryCheck() {
 		final Network network = new Network();
 		network.connectConflict();
-		network.simulator.pathSignals.remove(network.second.signal);
+		network.second.depot.setUsePathBasedSignaling(false);
 		final MovementAuthority first = network.arrive();
 		assertTrue(first.tryDeparture(130, 210, 210));
 		network.second.findMainRoute();
@@ -471,8 +472,8 @@ final class RouteLockingTest {
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 130, 134);
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 134, 138);
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 138, 140);
-		network.simulator.pathSignals.add(new SignalLocation(node(134), Angle.E));
-		network.simulator.pathSignals.add(new SignalLocation(node(138), Angle.E));
+		network.simulator.pathSignals.set(new SignalLocation(node(134), Angle.E), false);
+		network.simulator.pathSignals.set(new SignalLocation(node(138), Angle.E), false);
 		final MovementAuthority first = startVia(network, 75, 100, 130, 134, 138, 140, 180, 210);
 		assertTrue(first.tryNextBlock());
 		first.reportHeadPosition(130);
@@ -519,9 +520,9 @@ final class RouteLockingTest {
 		for (int i = 0; i < from.length; i++) {
 			ring.add(new PathData(Data.tryGet(simulator.positionsToRail, nodes[i], nodes[i + 1]), 0, 0, 0, nodes[i], nodes[i + 1]));
 		}
-		simulator.pathSignals.add(new SignalLocation(a, Angle.E));
-		simulator.pathSignals.add(new SignalLocation(b, eastboundB ? Angle.E : Angle.W));
-		if (addC) simulator.pathSignals.add(new SignalLocation(nodes[2], Angle.S));
+		simulator.pathSignals.set(new SignalLocation(a, Angle.E), false);
+		simulator.pathSignals.set(new SignalLocation(b, eastboundB ? Angle.E : Angle.W), false);
+		if (addC) simulator.pathSignals.set(new SignalLocation(nodes[2], Angle.S), false);
 		return startRing(simulator, departure, ring);
 	}
 
@@ -597,8 +598,8 @@ final class RouteLockingTest {
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 130, 134);
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 134, 138);
 		SidingPathInputTest.placeOrdinaryRail(network.simulator, 138, 140);
-		network.simulator.pathSignals.add(new SignalLocation(node(134), Angle.E));
-		network.simulator.pathSignals.add(new SignalLocation(node(138), Angle.E));
+		network.simulator.pathSignals.set(new SignalLocation(node(134), Angle.E), false);
+		network.simulator.pathSignals.set(new SignalLocation(node(138), Angle.E), false);
 		network.color(130, 134, 9);
 		network.color(130, 140, 9);
 		network.color(138, 140, 9);
@@ -644,7 +645,7 @@ final class RouteLockingTest {
 	@Test void remoteColorStaysExclusiveAcrossTheChangeOfEndsAndUntilTheReturnTailClears() {
 		final Network network = new Network();
 		network.connectConflict();
-		for (int x : new int[]{180, 140}) network.simulator.pathSignals.add(new SignalLocation(node(x), Angle.W));
+		for (int x : new int[]{180, 140}) network.simulator.pathSignals.set(new SignalLocation(node(x), Angle.W), false);
 		final MovementAuthority first = network.arrive();
 		final MovementAuthority other = network.begin(network.second);
 		assertTrue(first.tryDeparture(130, 210, 210));
@@ -674,7 +675,7 @@ final class RouteLockingTest {
 		network.color(140, 180, 8);
 		network.color(180, 300, 8);
 		network.color(300, 380, 8);
-		for (int x : new int[]{180, 140}) network.simulator.pathSignals.add(new SignalLocation(node(x), Angle.W));
+		for (int x : new int[]{180, 140}) network.simulator.pathSignals.set(new SignalLocation(node(x), Angle.W), false);
 		final MovementAuthority first = network.arrive();
 		final MovementAuthority other = network.begin(network.second);
 		assertTrue(first.tryDeparture(130, 210, 210));
@@ -740,8 +741,8 @@ final class RouteLockingTest {
 		assertTrue(network.rail(0, 80).isPathProtected());
 		assertFalse(follower.releaseThrough(80));
 		// Compile a second block using just the cleared prefix, with a different exit.
-		network.simulator.pathSignals.add(new SignalLocation(node(80), Angle.E));
-		final var prefix = RouteSequence.compile(network.simulator, plan.vehiclePath()).endingAt(1);
+		network.simulator.pathSignals.set(new SignalLocation(node(80), Angle.E), false);
+		final var prefix = RouteSequence.compile(network.simulator, plan.vehiclePath(), network.simulator.pathSignals.snapshot(true).followingBySignal()).endingAt(1);
 		assertEquals(1, prefix.rails().size());
 		for (final var resource : prefix.lastSectionByResource().keySet()) assertFalse(resource.isHeld());
 		final var other = new TrainSignaling.RouteLockUse(owner, 1, prefix);

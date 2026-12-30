@@ -35,10 +35,8 @@ import java.util.function.Predicate;
 @Log4j2
 public class Simulator extends Data implements Utilities {
 
-	// Sampled by each train siding when its route is published.
 	public final TrainSignaling trainSignaling = new TrainSignaling(this);
-	public final ObjectOpenHashSet<SignalLocation> pathSignals = new ObjectOpenHashSet<>();
-	public final ObjectOpenHashSet<SignalLocation> movingBlockEntrances = new ObjectOpenHashSet<>();
+	public final PathSignalConfiguration pathSignals = new PathSignalConfiguration();
 	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
 	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
 	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();

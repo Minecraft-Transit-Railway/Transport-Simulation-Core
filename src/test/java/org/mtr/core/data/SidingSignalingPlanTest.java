@@ -56,6 +56,7 @@ final class SidingSignalingPlanTest {
 			depotFields.transportMode = TRAIN;
 			depot = new Depot(depotFields, simulator);
 			depot.setUseRealTime(true);
+			depot.setUsePathBasedSignaling(true);
 			siding = simulator.sidings.stream().filter(candidate -> candidate.containsPos(node(origin))).findFirst().orElseThrow();
 			siding.setMaxVehicles(1);
 			siding.setAcceleration(Siding.ACCELERATION_DEFAULT);
@@ -114,7 +115,7 @@ final class SidingSignalingPlanTest {
 
 	@Test void defaultParkingIsNotAPublishedRoute() {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
-		line.simulator.pathSignals.add(line.signal);
+		line.simulator.pathSignals.set(line.signal, false);
 		line.siding.init();
 		assertNull(line.siding.getSignalingPlan());
 		assertEquals(1, line.spawn().getVehicleExtraData().immutablePath.size());
@@ -124,7 +125,7 @@ final class SidingSignalingPlanTest {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
 		line.siding.init();
 		line.findMainRoute();
-		line.simulator.pathSignals.add(line.signal);
+		line.simulator.pathSignals.set(line.signal, false);
 		final SidingSignalingPlan plan = line.refresh();
 		assertEquals(PATH_BASED, plan.status());
 		assertEquals(List.of(new SidingSignalingPlan.SignalPassage(2, line.signal)), plan.signalPassages());
@@ -137,7 +138,7 @@ final class SidingSignalingPlanTest {
 		assertEquals(130, data.immutablePath.get(2).getEndDistance(), 1E-8);
 		assertTrue(data.immutablePath.get(4).isOppositeRail(data.immutablePath.get(5)));
 		assertTrue(data.copy(0).immutablePath.size() < plan.vehiclePath().path().size());
-		line.simulator.pathSignals.clear();
+		line.depot.setUsePathBasedSignaling(false);
 		line.depot.writePathCache();
 		line.siding.writePathCache();
 		line.siding.clearIdleVehicles();
@@ -152,29 +153,30 @@ final class SidingSignalingPlanTest {
 	@Test void initialGenerationCanCompleteBeforeTheFirstVehicleExists() {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
 		line.findMainRoute();
-		line.simulator.pathSignals.add(new SignalLocation(node(130), Angle.W));
+		line.simulator.pathSignals.set(line.signal, false);
+		line.simulator.pathSignals.set(new SignalLocation(node(130), Angle.W), false);
 		final SidingSignalingPlan plan = line.refresh();
 		assertEquals(PATH_BASED, plan.status());
-		assertEquals(6, plan.signalPassages().getFirst().incomingPathIndex());
+		assertEquals(6, plan.signalPassages().getLast().incomingPathIndex());
 		line.siding.init();
 		assertSame(plan, line.siding.getSignalingPlan());
 		assertSame(plan.vehiclePath().path(), line.spawn().getVehicleExtraData().immutablePath);
 	}
 
-	@Test void aSignalFacingAwayFromTheLineDoesNotEnableTheSystem() {
+	@Test void aSignalFacingAwayFromTheLineDoesNotQualifyTheMainRoute() {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
 		line.siding.init();
 		line.findMainRoute();
-		line.simulator.pathSignals.add(new SignalLocation(node(130), Angle.N));
-		assertEquals(SIMPLE, line.refresh().status());
+		line.simulator.pathSignals.set(new SignalLocation(node(130), Angle.N), false);
+		assertEquals(NO_MAIN_ROUTE_SIGNAL, line.refresh().status());
 	}
 
-	@Test void aTurnbackArrivalCountsForOptInBeforeEndpointSubstitution() {
+	@Test void aTurnbackArrivalCountsAsARealSignalBeforeEndpointSubstitution() {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
 		line.siding.init();
 		line.findMainRoute();
 		final SignalLocation terminal = new SignalLocation(node(210), Angle.E);
-		line.simulator.pathSignals.add(terminal);
+		line.simulator.pathSignals.set(terminal, false);
 		final SidingSignalingPlan plan = line.refresh();
 		assertEquals(PATH_BASED, plan.status());
 		assertEquals(List.of(new SidingSignalingPlan.SignalPassage(4, terminal)), plan.signalPassages());
@@ -184,7 +186,7 @@ final class SidingSignalingPlanTest {
 		final Line line = new Line(newSimulator(), 0, 100, true, false);
 		line.siding.init();
 		line.findMainRoute();
-		line.simulator.pathSignals.add(line.signal);
+		line.simulator.pathSignals.set(line.signal, false);
 		final SidingSignalingPlan plan = line.refresh();
 		assertEquals(PATH_BASED, plan.status());
 		assertEquals(1, plan.signalPassages().getFirst().incomingPathIndex());
@@ -196,7 +198,7 @@ final class SidingSignalingPlanTest {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
 		line.siding.init();
 		line.findMainRoute();
-		line.simulator.pathSignals.add(line.signal);
+		line.simulator.pathSignals.set(line.signal, false);
 		assertEquals(PATH_BASED, line.refresh().status());
 		line.spawn();
 		final Platform unreachable = new Platform(node(600), node(650), TRAIN, line.simulator);
@@ -221,7 +223,7 @@ final class SidingSignalingPlanTest {
 		}
 		assertTrue(search.isEmpty());
 		line.depot.writePathCache();
-		line.simulator.pathSignals.add(line.signal);
+		line.simulator.pathSignals.set(line.signal, false);
 		line.siding.generateRoute(line.firstPlatform, null, 1, 0);
 		for (int i = 0; i < 100 && line.siding.getSignalingPlan() == null; i++) assertFalse(line.siding.tick());
 		final SidingSignalingPlan plan = line.siding.getSignalingPlan();
@@ -243,9 +245,10 @@ final class SidingSignalingPlanTest {
 		final Line line = new Line(newSimulator(), 0, 80, false, false);
 		line.siding.init();
 		line.findMainRoute();
+		line.depot.setUsePathBasedSignaling(false);
 		final SidingSignalingPlan plan = line.refresh();
 		assertEquals(SIMPLE, plan.status());
 		line.simulator.positionsToRail.get(node(130)).remove(node(180));
-		assertEquals(INVALID_RAIL, SidingSignalingPlan.compile(line.simulator, plan.vehiclePath()).status());
+		assertEquals(INVALID_RAIL, SidingSignalingPlan.compile(line.simulator, plan.vehiclePath(), line.simulator.pathSignals.snapshot(false), 2, 5).status());
 	}
 }

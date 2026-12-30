@@ -58,6 +58,15 @@ public class DepotCommon extends DepotCommonSchema implements Utilities {
 		this.repeatInfinitely = repeatInfinitely;
 	}
 
+	/** Applies to the next path generation. The default for existing depots is simple signaling. */
+	public void setUsePathBasedSignaling(boolean usePathBasedSignaling) {
+		this.usePathBasedSignaling = usePathBasedSignaling;
+	}
+
+	public boolean getUsePathBasedSignaling() {
+		return usePathBasedSignaling;
+	}
+
 	/**
 	 * @param cruisingAltitude the altitude at which vehicles in this depot travel
 	 */

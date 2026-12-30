@@ -65,8 +65,8 @@ final class ApproachProtectionTest {
 			adjustment.setDouble(train, 1);
 			assertEquals(80, train.getVehicleExtraData().immutablePath.getFirst().getSpeedLimitKilometersPerHour());
 			train.initVehiclePositions(positions.getLast());
-			simulator.pathSignals.add(new SignalLocation(node(100), Angle.E));
-			simulator.pathSignals.add(new SignalLocation(conflict.getPosition2(), remoteColor ? Angle.S : Angle.E));
+			simulator.pathSignals.set(new SignalLocation(node(100), Angle.E), false);
+			simulator.pathSignals.set(new SignalLocation(conflict.getPosition2(), remoteColor ? Angle.S : Angle.E), false);
 			pbs = line(20, branch, conflict, branchExit, branchArrival, 0, 0, 0.000004, 0.000004);
 			pbs.simulateVehicles(50, null);
 			final ObjectArrayList<Vehicle> vehicles = new ObjectArrayList<>();
@@ -120,6 +120,7 @@ final class ApproachProtectionTest {
 			depotFields.id = id + 2;
 			depotFields.transportMode = TRAIN;
 			depotFields.useRealTime = true;
+			depotFields.usePathBasedSignaling = id == 20;
 			final Depot depot = new Depot(depotFields, simulator);
 			depot.getPath().add(path(middle));
 			depot.getPath().add(path(after));

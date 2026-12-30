@@ -42,7 +42,8 @@ public final class Depot extends DepotSchema implements Utilities {
 	 */
 	private final ObjectArrayList<PlatformRouteDetails> platformsInRoute = new ObjectArrayList<>();
 	private final ObjectArrayList<SidingPathFinder<Platform, Platform>> sidingPathFinders = new ObjectArrayList<>();
-	private final LongAVLTreeSet generatingSidingIds = new LongAVLTreeSet();
+	private final Long2ObjectOpenHashMap<Siding> generatingSidings = new Long2ObjectOpenHashMap<>();
+	private PathSignalConfiguration.Snapshot pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
 
 	/**
 	 * MTR depot frequencies are expressed in trains-per-hour scaled by this constant so the
@@ -132,9 +133,10 @@ public final class Depot extends DepotSchema implements Utilities {
 				lastGeneratedFailedSidingCount = 0;
 				PathData.writePathCache(path, data, transportMode);
 				savedRails.forEach(siding -> {
-					siding.generateRoute(Utilities.getElement(platformsInRoute, 0).platform, repeatInfinitely ? null : Utilities.getElement(platformsInRoute, -1).platform, platformsInRoute.size(), cruisingAltitude);
-					generatingSidingIds.add(siding.getId());
+					siding.generateRoute(Utilities.getElement(platformsInRoute, 0).platform, repeatInfinitely ? null : Utilities.getElement(platformsInRoute, -1).platform, platformsInRoute.size(), pathSignalsForGeneration);
+					generatingSidings.put(siding.getId(), siding);
 				});
+				pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
 			}
 		}, (startSavedRail, endSavedRail) -> updateGenerationStatus(GeneratedStatus.PATH_NOT_FOUND, startSavedRail.getId(), endSavedRail.getId(), "Path not found for %s"));
 	}
@@ -146,8 +148,8 @@ public final class Depot extends DepotSchema implements Utilities {
 	 * @param sidingId the siding whose path generation finished
 	 */
 	public void finishGeneratingPath(long sidingId) {
-		generatingSidingIds.remove(sidingId);
-		if (generatingSidingIds.isEmpty()) {
+		generatingSidings.remove(sidingId);
+		if (generatingSidings.isEmpty()) {
 			if (lastGeneratedFailedSidingCount > 0) {
 				updateGenerationStatus(GeneratedStatus.PATH_NOT_FOUND, 0, 0, "Path generation finished with " + lastGeneratedFailedSidingCount + " failed siding(s) for %s");
 			} else {
@@ -203,6 +205,8 @@ public final class Depot extends DepotSchema implements Utilities {
 	 * The first part generates platform directions (N, NE, etc.) for OBA data. The second part reads from real-time departures and in-game frequencies and converts them to departures. Each departure is mapped to a siding and siding time segments must be generated beforehand. Should only be called during initialisation (but after siding initialisation), when setting world time, and after path generation of all sidings.
 	 */
 	public void generatePlatformDirectionsAndWriteDeparturesToSidings() {
+		// Clock changes can also request a new timetable. Wait for the last siding's new timings.
+		if (!generatingSidings.isEmpty()) return;
 		final Long2ObjectOpenHashMap<@Nullable Angle> platformDirections = new Long2ObjectOpenHashMap<>();
 
 		for (int i = 1; i < path.size(); i++) {
@@ -317,10 +321,15 @@ public final class Depot extends DepotSchema implements Utilities {
 		lastGeneratedFailedSidingCount++;
 	}
 
-	private void generateMainRoute(OnGenerationComplete newOnGenerationComplete) {
+	private void generateMainRoute(PathSignalConfiguration.Snapshot pathSignals, OnGenerationComplete newOnGenerationComplete) {
 		if (onGenerationComplete != null) {
 			onGenerationComplete.accept(true);
 		}
+		// The next main search reuses the same path. Retire any siding still reading the previous one.
+		sidingPathFinders.clear();
+		generatingSidings.values().forEach(Siding::cancelRouteGeneration);
+		generatingSidings.clear();
+		pathSignalsForGeneration = pathSignals;
 		onGenerationComplete = newOnGenerationComplete;
 
 		if (savedRails.isEmpty()) {
@@ -328,8 +337,6 @@ public final class Depot extends DepotSchema implements Utilities {
 		} else {
 			log.info("Starting path generation for {}...", name);
 			path.clear();
-			sidingPathFinders.clear();
-			generatingSidingIds.clear();
 			for (int i = 0; i < platformsInRoute.size() - 1; i++) {
 				sidingPathFinders.add(new SidingPathFinder<>(data, platformsInRoute.get(i).platform, platformsInRoute.get(i + 1).platform, i));
 			}
@@ -345,6 +352,7 @@ public final class Depot extends DepotSchema implements Utilities {
 			onGenerationComplete.accept(false);
 		}
 		onGenerationComplete = null;
+		pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
 		log.info("{}", String.format(message, name));
 	}
 
@@ -371,7 +379,7 @@ public final class Depot extends DepotSchema implements Utilities {
 
 		depotsToGenerate.forEach(depot -> {
 			idsToGenerate.add(depot.getId());
-			depot.generateMainRoute(forceComplete -> {
+			depot.generateMainRoute(simulator.pathSignals.snapshot(depot.getUsePathBasedSignaling()), forceComplete -> {
 				idsToGenerate.remove(depot.getId());
 				if (forceComplete || idsToGenerate.isEmpty()) {
 					depotsToUpdate.add(depot);

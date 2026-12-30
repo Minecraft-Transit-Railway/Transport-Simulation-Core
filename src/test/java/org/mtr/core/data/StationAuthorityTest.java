@@ -41,10 +41,11 @@ final class StationAuthorityTest {
 		}
 
 		Service(int dwell, int[] signals, int[] returnSignals, int length) throws Exception {
+			line.depot.setUsePathBasedSignaling(signals.length > 0);
 			line.siding.setVehicleCars(ObjectArrayList.of(new VehicleCar("test", length, 2, 100, 0, 0, 0, 0)));
 			positions = trainPositionFrames(simulator);
-			for (int signal : signals) simulator.pathSignals.add(new SignalLocation(node(signal), Angle.E));
-			for (int signal : returnSignals) simulator.pathSignals.add(new SignalLocation(node(signal), Angle.W));
+			for (int signal : signals) simulator.pathSignals.set(new SignalLocation(node(signal), Angle.E), false);
+			for (int signal : returnSignals) simulator.pathSignals.set(new SignalLocation(node(signal), Angle.W), false);
 			line.firstPlatform.setDwellTime(dwell);
 			final SignalModification color = new SignalModification(node(140), node(180), false);
 			color.putColorToAdd(5);

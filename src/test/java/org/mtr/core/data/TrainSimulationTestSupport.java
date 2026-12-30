@@ -73,7 +73,7 @@ final class TrainSimulationTestSupport {
 		connect(simulator, node(80, z), node(platformExit - 40, z));
 		place(simulator, Rail.newPlatformRail(node(platformExit - 40, z), Angle.E, node(platformExit, z), Angle.W, Rail.Shape.QUADRATIC,
 				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(), TRAIN));
-		simulator.pathSignals.add(new SignalLocation(node(platformExit, z), Angle.E));
+		simulator.pathSignals.set(new SignalLocation(node(platformExit, z), Angle.E), false);
 	}
 
 	static Vehicle schedule(Simulator simulator, int z, long departure) {
@@ -99,6 +99,7 @@ final class TrainSimulationTestSupport {
 		fields.transportMode = TRAIN;
 		final Depot depot = new Depot(fields, simulator);
 		depot.setUseRealTime(true);
+		depot.setUsePathBasedSignaling(expectedStatus == SidingSignalingPlan.Status.PATH_BASED);
 		((SidingCommon) siding).bindArea(depot);
 		siding.setVehicleCars(fourCarMTrainMini());
 		siding.setMaxVehicles(1);

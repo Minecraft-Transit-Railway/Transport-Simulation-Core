@@ -228,6 +228,7 @@ public class Vehicle extends VehicleSchema {
 		}
 
 		final SidingSignalingPlan plan = siding == null ? null : siding.getSignalingPlan();
+		if (plan != null && !plan.canDispatch()) return false;
 		final MovementAuthority authority;
 		if (plan != null && plan.routes() != null && vehiclePositions != null) {
 			// A reversal on a repeating path still requires a separate transfer of the footprint.

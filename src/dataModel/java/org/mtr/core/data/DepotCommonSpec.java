@@ -33,5 +33,7 @@ public class DepotCommonSpec extends AreaBaseSpec {
 
 	boolean repeatInfinitely;
 
+	boolean usePathBasedSignaling;
+
 	long cruisingAltitude = 256;
 }

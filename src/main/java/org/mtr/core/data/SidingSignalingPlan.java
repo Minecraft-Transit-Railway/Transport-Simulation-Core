@@ -7,13 +7,19 @@ import org.mtr.core.simulation.Simulator;
 /** A read-only snapshot of real signals before selecting special route endpoints. */
 record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectImmutableList<SignalPassage> signalPassages, RouteSequence routes) {
 
-	enum Status {SIMPLE, PATH_BASED, INVALID_RAIL, NO_REPEAT_BOUNDARY}
+	enum Status {SIMPLE, PATH_BASED, INVALID_RAIL, NO_MAIN_ROUTE_SIGNAL, NO_REPEAT_BOUNDARY}
 
 	record SignalPassage(int incomingPathIndex, SignalLocation signalLocation) {
 	}
 
-	static SidingSignalingPlan compile(Simulator simulator, VehiclePathLayout vehiclePath) {
+	boolean canDispatch() {
+		return status == Status.SIMPLE || status == Status.PATH_BASED;
+	}
+
+	static SidingSignalingPlan compile(Simulator simulator, VehiclePathLayout vehiclePath, PathSignalConfiguration.Snapshot pathSignals,
+	                                  int firstMainRailIndex, int mainRouteEndIndex) {
 		final ObjectArrayList<SignalPassage> passages = new ObjectArrayList<>();
+		boolean hasMainRouteSignal = false;
 		boolean hasRepeatBoundary = false;
 		for (int i = 0; i < vehiclePath.physicalRailCount(); i++) {
 			final PathData incoming = vehiclePath.path().get(i);
@@ -28,18 +34,23 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 				return new SidingSignalingPlan(vehiclePath, Status.INVALID_RAIL, ObjectImmutableList.of(), null);
 			}
 
+			if (!pathSignals.usePathBasedSignaling()) continue;
 			final SignalLocation signal = new SignalLocation(end, rail.getStartAngle(end).getOpposite());
-			final boolean hasSignal = simulator.pathSignals.contains(signal);
+			final boolean hasSignal = pathSignals.followingBySignal().containsKey(signal);
 			if (hasSignal) {
 				passages.add(new SignalPassage(i, signal));
+				if (i >= firstMainRailIndex && i < mainRouteEndIndex) hasMainRouteSignal = true;
 			}
 			if (i >= vehiclePath.repeatStartIndex() && (hasSignal || outgoing != null && incoming.isOppositeRail(outgoing))) {
 				hasRepeatBoundary = true;
 			}
 		}
-		final Status status = passages.isEmpty() ? Status.SIMPLE :
-				vehiclePath.repeatEndIndex() > 0 && !hasRepeatBoundary ? Status.NO_REPEAT_BOUNDARY : Status.PATH_BASED;
+		final Status status;
+		if (!pathSignals.usePathBasedSignaling()) status = Status.SIMPLE;
+		else if (vehiclePath.repeatEndIndex() > 0 && !hasRepeatBoundary) status = Status.NO_REPEAT_BOUNDARY;
+		else if (!hasMainRouteSignal) status = Status.NO_MAIN_ROUTE_SIGNAL;
+		else status = Status.PATH_BASED;
 		return new SidingSignalingPlan(vehiclePath, status, new ObjectImmutableList<>(passages),
-				status == Status.PATH_BASED ? RouteSequence.compile(simulator, vehiclePath) : null);
+				status == Status.PATH_BASED ? RouteSequence.compile(simulator, vehiclePath, pathSignals.followingBySignal()) : null);
 	}
 }
