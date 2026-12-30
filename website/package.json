@@ -25,7 +25,7 @@
 		"@jsverse/transloco": "^8.4.1",
 		"@primeuix/themes": "^3.1.1",
 		"iconify-icon": "^3.0.5",
-		"primeng": "^22.1.6",
+		"primeng": "^22.1.7",
 		"rxjs": "~7.8.2",
 		"three": "^0.188.0",
 		"tslib": "^2.9.1"
