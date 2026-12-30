@@ -44,7 +44,7 @@ public final class OBAResponse extends ResponseBase<Object> {
 	 * @return JSON envelope for {@code /oba/api/where/agencies-with-coverage}
 	 */
 	public JsonObject getAgenciesWithCoverage() {
-		final ListElement<AgencyWithCoverage> listElement = ListElement.create(includeReferences, AGENCY);
+		final ListElement<AgencyWithCoverage> listElement = ListElement.create(includeReferences, AGENCY, AgencyWithCoverage::encodeJson);
 		listElement.add(new AgencyWithCoverage());
 		return listElement.toJson(simulator);
 	}
@@ -55,7 +55,7 @@ public final class OBAResponse extends ResponseBase<Object> {
 	@Nullable
 	public JsonObject getAgency() {
 		if (data.equals("1")) {
-			final SingleElement<Agency> singleElement = SingleElement.create(includeReferences, AGENCY);
+			final SingleElement<Agency> singleElement = SingleElement.create(includeReferences, AGENCY, Agency::encodeJson);
 			singleElement.set(AGENCY);
 			return singleElement.toJson(simulator);
 		} else {
@@ -72,7 +72,7 @@ public final class OBAResponse extends ResponseBase<Object> {
 		try {
 			final long platformId = Long.parseUnsignedLong(data, 16);
 			final Platform platform = simulator.platformIdMap.get(platformId);
-			final SingleElement<StopWithArrivalsAndDepartures> singleElement = SingleElement.create(includeReferences, AGENCY);
+			final SingleElement<StopWithArrivalsAndDepartures> singleElement = SingleElement.create(includeReferences, AGENCY, StopWithArrivalsAndDepartures::encodeJson);
 			final StopWithArrivalsAndDepartures stopWithArrivalsAndDepartures = new StopWithArrivalsAndDepartures(platform.getHexId());
 			singleElement.set(stopWithArrivalsAndDepartures);
 			singleElement.addStop(platformId);
@@ -118,7 +118,7 @@ public final class OBAResponse extends ResponseBase<Object> {
 		final LatLon latLon = getLatLonParameter();
 
 		if (latLon == null) {
-			return ListElement.create(includeReferences, AGENCY).toJson(simulator);
+			return ListElement.create(includeReferences, AGENCY, Stop::encodeJson).toJson(simulator);
 		} else {
 			final double latSpan;
 			final double lonSpan;
@@ -132,7 +132,7 @@ public final class OBAResponse extends ResponseBase<Object> {
 				lonSpan = LatLon.metersToLon(radius) / 2;
 			}
 
-			final ListElement<Stop> listElement = ListElement.create(includeReferences, AGENCY);
+			final ListElement<Stop> listElement = ListElement.create(includeReferences, AGENCY, Stop::encodeJson);
 			for (final Platform platform : simulator.platforms) {
 				final LatLon platformLatLon = new LatLon(platform.getMidPosition());
 				if (Utilities.isBetween(platformLatLon.lat() - latLon.lat(), -latSpan, latSpan) && Utilities.isBetween(platformLatLon.lon() - latLon.lon(), -lonSpan, lonSpan) && !platform.routeColors.isEmpty()) {
@@ -160,7 +160,7 @@ public final class OBAResponse extends ResponseBase<Object> {
 			try {
 				final Siding siding = simulator.sidingIdMap.get(Long.parseUnsignedLong(tripIdSplit[0], 16));
 				if (siding != null) {
-					final SingleElement<TripDetails> singleElement = SingleElement.create(includeReferences, AGENCY);
+					final SingleElement<TripDetails> singleElement = SingleElement.create(includeReferences, AGENCY, TripDetails::encodeJson);
 					siding.getOBATripDetailsWithDataUsed(singleElement, currentMillis, Integer.parseInt(tripIdSplit[1]), Integer.parseInt(tripIdSplit[2]), Long.parseLong(tripIdSplit[3]));
 					return singleElement.toJson(simulator);
 				}

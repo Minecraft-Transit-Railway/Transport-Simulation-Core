@@ -1,21 +1,26 @@
 package org.mtr.core.operation;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Lift;
 import org.mtr.core.data.LiftDirection;
 import org.mtr.core.data.LiftInstruction;
 import org.mtr.core.data.Position;
 import org.mtr.core.generated.operation.PressLiftSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class PressLift extends PressLiftSchema {
 
 	public PressLift() {
 	}
 
-	public PressLift(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public PressLift(Fields fields) {
+		super(fields);
+	}
+
+	public PressLift(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public void add(Position position, LiftDirection direction) {

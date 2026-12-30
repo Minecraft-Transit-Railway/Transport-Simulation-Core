@@ -1,7 +1,9 @@
 package org.mtr.core.operation;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.operation.CarDetailsSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public final class CarDetails extends CarDetailsSchema {
 
@@ -9,9 +11,12 @@ public final class CarDetails extends CarDetailsSchema {
 		super(vehicleId, capacity, passengerCount);
 	}
 
-	public CarDetails(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public CarDetails(Fields fields) {
+		super(fields);
+	}
+
+	public CarDetails(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public String getVehicleId() {

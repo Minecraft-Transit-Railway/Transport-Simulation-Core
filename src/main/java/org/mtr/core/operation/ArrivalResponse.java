@@ -4,14 +4,15 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Passenger;
 import org.mtr.core.data.Platform;
 import org.mtr.core.data.Route;
 import org.mtr.core.data.VehicleCar;
 import org.mtr.core.generated.operation.ArrivalResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
 import java.util.function.Consumer;
 
 public final class ArrivalResponse extends ArrivalResponseSchema implements Comparable<ArrivalResponse> {
@@ -20,9 +21,12 @@ public final class ArrivalResponse extends ArrivalResponseSchema implements Comp
 		super(destination, arrival, departure, deviation, realtime, departureIndex, stopIndex == route.getRoutePlatforms().size() - 1, route.getId(), route.getName(), route.getRouteNumber(), route.getColor(), route.getCircularState(), platform.getId(), platform.getName());
 	}
 
-	public ArrivalResponse(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public ArrivalResponse(Fields fields) {
+		super(fields);
+	}
+
+	public ArrivalResponse(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public String getDestination() {

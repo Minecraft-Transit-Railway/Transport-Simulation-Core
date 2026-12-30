@@ -2,32 +2,29 @@ package org.mtr.legacy.data;
 
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectArraySet;
+import lombok.extern.log4j.Log4j2;
 import org.mtr.core.data.Position;
 import org.mtr.core.data.Rail;
 import org.mtr.core.data.SignalModification;
 import org.mtr.core.data.TransportMode;
-import org.mtr.core.simulation.FileLoader;
 import org.mtr.core.tool.Angle;
 
-import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
-public final class LegacyRailLoader {
+@Log4j2
+final class LegacyRailLoader {
 
-	public static void load(Path savePath, ObjectArraySet<Rail> rails, boolean threadedFileLoading) {
-		final ObjectArraySet<LegacyRailNode> legacyRailNodes = new ObjectArraySet<>();
-		final ObjectArraySet<LegacySignalBlock> legacySignalBlocks = new ObjectArraySet<>();
-		new FileLoader<>(legacyRailNodes, LegacyRailNode::new, savePath, "rails", threadedFileLoading);
-		new FileLoader<>(legacySignalBlocks, LegacySignalBlock::new, savePath, "signal-blocks", threadedFileLoading);
+	static List<Rail> convert(List<LegacyRailNode> legacyRailNodes, List<LegacySignalBlock> legacySignalBlocks) {
+		final List<Rail> rails = new ObjectArrayList<>();
 
-		final Object2ObjectOpenHashMap<UUID, DataFixer.RailType> railCache = new Object2ObjectOpenHashMap<>();
+		final Object2ObjectOpenHashMap<UUID, MTR3DataFixer.RailType> railCache = new Object2ObjectOpenHashMap<>();
 
 		legacyRailNodes.forEach(legacyRailNode -> {
 			final Position startPosition = legacyRailNode.getStartPosition();
 			final long startPositionLong = legacyRailNode.getStartPositionLong();
 			legacyRailNode.iterateConnections(railNodeConnection -> {
-				final DataFixer.RailType railType = railNodeConnection.getRailType();
+				final MTR3DataFixer.RailType railType = railNodeConnection.getRailType();
 				final Position endPosition = railNodeConnection.getEndPosition();
 				final long endPositionLong = railNodeConnection.getEndPositionLong();
 				final Angle startAngle = railNodeConnection.getStartAngle();
@@ -40,11 +37,13 @@ public final class LegacyRailLoader {
 				} else if (modelKey.equals("null")) {
 					styles = new ObjectArrayList<>();
 				} else {
-					styles = ObjectArrayList.of(String.format("%s_%s", modelKey, railNodeConnection.getIsSecondaryDirection() ? 2 : 1));
+					// RailMath renders from the lexicographically smaller endpoint.
+					final boolean flip = railNodeConnection.getIsSecondaryDirection() ^ (startPosition.compareTo(endPosition) > 0);
+					styles = ObjectArrayList.of(modelKey + (flip ? "_2" : "_1"));
 				}
 				final double verticalRadius = railNodeConnection.getVerticalRadius();
 				final UUID uuid = getUuid(startPositionLong, endPositionLong);
-				final DataFixer.RailType oldRailType = railCache.get(uuid);
+				final MTR3DataFixer.RailType oldRailType = railCache.remove(uuid);
 
 				if (oldRailType != null) {
 					final Rail rail = switch (railType) {
@@ -70,14 +69,14 @@ public final class LegacyRailLoader {
 							styles, transportMode
 						);
 						default -> {
-							final Rail.Shape shape = railType == DataFixer.RailType.CABLE_CAR || oldRailType == DataFixer.RailType.CABLE_CAR ? Rail.Shape.CABLE : (verticalRadius == 0 ? Rail.Shape.QUADRATIC : Rail.Shape.TWO_RADII);
+							final Rail.Shape shape = railType == MTR3DataFixer.RailType.CABLE_CAR || oldRailType == MTR3DataFixer.RailType.CABLE_CAR ? Rail.Shape.CABLE : (verticalRadius == 0 ? Rail.Shape.QUADRATIC : Rail.Shape.TWO_RADII);
 							yield Rail.newRail(
 								startPosition, startAngle,
 								endPosition, endAngle,
 								shape, Math.max(verticalRadius, 0), 0,
 								0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 								styles, railType.speedLimitKilometersPerHour, oldRailType.speedLimitKilometersPerHour,
-								false, false, true, railType == DataFixer.RailType.RUNWAY, true, transportMode
+								false, false, true, railType == MTR3DataFixer.RailType.RUNWAY || oldRailType == MTR3DataFixer.RailType.RUNWAY, true, transportMode
 							);
 						}
 					};
@@ -95,6 +94,10 @@ public final class LegacyRailLoader {
 				}
 			});
 		});
+		if (!railCache.isEmpty()) {
+			log.warn("Ignored {} legacy rail connections without a reverse connection", railCache.size());
+		}
+		return rails;
 	}
 
 	private static UUID getUuid(long value1, long value2) {

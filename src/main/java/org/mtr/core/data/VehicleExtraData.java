@@ -1,18 +1,16 @@
 package org.mtr.core.data;
 
-import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.booleans.BooleanBooleanImmutablePair;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.VehicleExtraDataSchema;
-import org.mtr.core.serializer.JsonReader;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -31,10 +29,6 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 
 	public final ObjectImmutableList<PathData> immutablePath;
 	public final ObjectImmutableList<VehicleCar> immutableVehicleCars;
-	/**
-	 * Per-car passenger occupancy sets (runtime only, rebuilt on load). Indexed by car number.
-	 */
-	public final ObjectImmutableList<ObjectArraySet<Passenger>> passengers;
 
 	private VehicleExtraData(long depotId, long sidingId, double railLength, double totalVehicleLength, long repeatIndex1, long repeatIndex2, double acceleration, double deceleration, boolean isManualAllowed, double maxManualSpeed, long manualToAutomaticTime, double totalDistance, double defaultPosition, ObjectArrayList<VehicleCar> vehicleCars, ObjectArrayList<PathData> path) {
 		super(depotId, sidingId, railLength, totalVehicleLength, repeatIndex1, repeatIndex2, acceleration, deceleration, isManualAllowed, maxManualSpeed, manualToAutomaticTime, totalDistance, defaultPosition);
@@ -44,35 +38,45 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 		this.vehicleCars.clear();
 		this.vehicleCars.addAll(vehicleCars);
 		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
-		passengers = new ObjectImmutableList<>(vehicleCars.stream().map(vehicleCar -> new ObjectArraySet<Passenger>()).toList());
 	}
 
-	public VehicleExtraData(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public VehicleExtraData(Fields fields) {
+		super(fields);
 		immutablePath = new ObjectImmutableList<>(path);
 		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
-		passengers = new ObjectImmutableList<>(vehicleCars.stream().map(vehicleCar -> new ObjectArraySet<Passenger>()).toList());
+	}
+
+	public VehicleExtraData(MessageUnpacker in) throws IOException {
+		super(in);
+		immutablePath = new ObjectImmutableList<>(path);
+		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
 	}
 
 	public VehicleExtraData copy(int pathUpdateIndex) {
-		final VehicleExtraData newVehicleExtraData = new VehicleExtraData(new JsonReader(Utilities.getJsonObjectFromData(this)));
-		newVehicleExtraData.path.clear();
+		final Fields copy = new Fields(this);
+		// Isolate list membership. PathData (including its speed cache) and interchange entries
+		// are still shared with the simulator until the update has been encoded.
+		copy.path = new ObjectArrayList<>();
+		copy.vehicleCars = new ObjectArrayList<>(vehicleCars);
+		copy.ridingEntities = new ObjectArrayList<>(ridingEntities);
+		copy.interchangeColorsForStationNameList = new ObjectArrayList<>(interchangeColorsForStationNameList);
 
 		for (int i = pathUpdateIndex; i <= path.size(); i++) {
-			if (i == path.size() && !path.isEmpty()) {
-				newVehicleExtraData.path.add(0, path.getFirst());
+			if (i == path.size()) {
+				if (!path.isEmpty()) {
+					copy.path.add(0, path.getFirst());
+				}
 			} else {
 				final PathData pathData = path.get(i);
 				if (i == pathUpdateIndex || pathData.getStartDistance() <= stoppingPoint) {
-					newVehicleExtraData.path.add(pathData);
+					copy.path.add(pathData);
 				} else {
 					break;
 				}
 			}
 		}
 
-		return newVehicleExtraData;
+		return new VehicleExtraData(copy);
 	}
 
 	public long getDepotId() {
@@ -471,7 +475,10 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 			tempPath.addAll(pathSidingToMainRoute);
 			tempPath.addAll(pathMainRoute);
 			if (repeatInfinitely) {
-				tempPath.add(new PathData(new PathData(new JsonReader(new JsonObject())), Utilities.getElement(pathMainRoute, -1).getEndDistance(), Double.MAX_VALUE));
+				final PathData.Fields end = new PathData.Fields();
+				end.startDistance = pathMainRoute.getLast().getEndDistance();
+				end.endDistance = Double.MAX_VALUE;
+				tempPath.add(new PathData(end));
 			} else {
 				tempPath.addAll(pathMainRouteToSiding);
 			}

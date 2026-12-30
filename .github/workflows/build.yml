@@ -56,7 +56,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-      - name: Publish JSON schema generator to GitHub Packages
+      - name: Publish data model generator to GitHub Packages
         if: github.event_name == 'push'
         run: cd buildSrc && ../gradlew publish --no-daemon
         continue-on-error: true
@@ -69,10 +69,10 @@ jobs:
         with:
           name: Main
           path: build/libs/
-      - name: Capture JSON schema generator build artifact
+      - name: Capture data model generator build artifact
         uses: actions/upload-artifact@main
         with:
-          name: JSON Schema Generator
+          name: Data Model Generator
           path: buildSrc/build/libs/
       - name: Commit changes
         uses: iarekylew00t/verified-bot-commit@main

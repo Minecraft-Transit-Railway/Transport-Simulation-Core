@@ -9,7 +9,6 @@ import org.jspecify.annotations.Nullable;
 import org.mtr.core.directions.DirectionsFinder;
 import org.mtr.core.generated.data.PassengerSchema;
 import org.mtr.core.map.DirectionsRequest;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
@@ -114,29 +113,15 @@ public final class Passenger extends PassengerSchema {
 		super(TransportMode.values()[0], data);
 	}
 
-	/**
-	 * Deserialisation constructor used by the wire / on-disk layer.
-	 *
-	 * @param readerBase source to read persisted data from
-	 * @param data       the simulation engine or client data container
-	 */
-	public Passenger(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
-		updateData(readerBase);
+	public Passenger(Fields fields, Data data) {
+		super(fields, data);
 	}
 
-	/**
-	 * Internal-only: the single-argument constructor used by
-	 * {@link org.mtr.core.generated.data.HomeSchema} when reconstructing the {@code passengers}
-	 * array. Wraps the read in a fresh {@link ClientData} so the resulting passenger has somewhere
-	 * to look up cached references. <strong>Do not call from user code.</strong>
-	 *
-	 * @deprecated Use {@link #Passenger(ReaderBase, Data)} instead for simulator-side usage.
-	 */
-	@Deprecated
-	@SuppressWarnings("DeprecatedIsStillUsed")
-	public Passenger(ReaderBase readerBase) {
-		this(readerBase, new ClientData());
+	/** Keep the queued itinerary stable while the simulator consumes or replans its legs. */
+	public Fields snapshot() {
+		final Fields fields = new Fields(this);
+		fields.directions = new ObjectArrayList<>(directions);
+		return fields;
 	}
 
 	@Override
@@ -183,7 +168,7 @@ public final class Passenger extends PassengerSchema {
 	 * @param simulator current simulation engine
 	 * @return {@code true} if the passenger's state became dirty during this tick
 	 */
-	public boolean tick(Home home, Simulator simulator) {
+	boolean tick(Home home, Simulator simulator) {
 		homeId = home.getId();
 		this.home = home;
 		if (currentLandmark == null && endLandmarkId != 0) {
@@ -287,7 +272,8 @@ public final class Passenger extends PassengerSchema {
 			}
 
 			// State 5b: vehicle reached target platform or missed stop or vehicle is at depot — alight and consume leg
-			if (currentVehicle.closeToDepot() || currentVehicle.vehicleExtraData.getDoorMultiplier() > 0 && (currentVehicle.vehicleExtraData.getThisPlatformId() == currentEndPlatform.getId() || currentVehicle.vehicleExtraData.getPreviousPlatformId() == currentEndPlatform.getId())) {
+			final VehicleExtraData vehicleData = currentVehicle.getVehicleExtraData();
+			if (currentVehicle.closeToDepot() || vehicleData.getDoorMultiplier() > 0 && (vehicleData.getThisPlatformId() == currentEndPlatform.getId() || vehicleData.getPreviousPlatformId() == currentEndPlatform.getId())) {
 				directions.removeFirst();
 
 				// Stay on the vehicle if the next directions is also the same
@@ -318,6 +304,7 @@ public final class Passenger extends PassengerSchema {
 		return dirty;
 	}
 
+	// Renderers only need the transferred IDs and direction list. Route and vehicle caches stay local.
 	public long getHomeId() {
 		return homeId;
 	}
@@ -354,11 +341,11 @@ public final class Passenger extends PassengerSchema {
 	 * passenger was away), the call is silently skipped — the next tick will detect the vanished
 	 * vehicle and replan.</p>
 	 */
-	public void writeVehicleCache(Simulator simulator) {
+	void writeVehicleCache(Simulator simulator) {
 		if (vehicleCarNumber >= 0) {
 			final Siding siding = sidingId == 0 ? null : simulator.sidingIdMap.get(sidingId);
 			final Vehicle vehicle = siding == null ? null : siding.getVehicleById(vehicleId);
-			final ObjectArraySet<Passenger> passengersForCar = vehicle == null ? null : Utilities.getElement(vehicle.vehicleExtraData.passengers, (int) vehicleCarNumber);
+			final ObjectArraySet<Passenger> passengersForCar = vehicle == null ? null : Utilities.getElement(vehicle.passengers, (int) vehicleCarNumber);
 			if (passengersForCar != null) {
 				passengersForCar.add(this);
 			}
@@ -376,7 +363,7 @@ public final class Passenger extends PassengerSchema {
 	void clearVehicleReferences(Simulator simulator) {
 		updateCurrentSidingAndVehicleCache(simulator);
 		if (currentVehicle != null) {
-			final ObjectArraySet<Passenger> passengersForCar = Utilities.getElement(currentVehicle.vehicleExtraData.passengers, (int) vehicleCarNumber);
+			final ObjectArraySet<Passenger> passengersForCar = Utilities.getElement(currentVehicle.passengers, (int) vehicleCarNumber);
 			if (passengersForCar != null) {
 				passengersForCar.remove(this);
 			}
@@ -676,14 +663,14 @@ public final class Passenger extends PassengerSchema {
 			return;
 		}
 
-		final int totalCarCount = currentVehicle.vehicleExtraData.immutableVehicleCars.size();
-		if (!Utilities.isBetween(car, 0, totalCarCount - 1)) {
+		final ObjectImmutableList<VehicleCar> cars = currentVehicle.getVehicleExtraData().immutableVehicleCars;
+		if (!Utilities.isBetween(car, 0, cars.size() - 1)) {
 			return;
 		}
 
 		// Try preferred car first
-		final ObjectArraySet<Passenger> passengersForCar = currentVehicle.vehicleExtraData.passengers.get(car);
-		if (passengersForCar.size() < currentVehicle.vehicleExtraData.immutableVehicleCars.get(car).getCapacity()) {
+		final ObjectArraySet<Passenger> passengersForCar = currentVehicle.passengers.get(car);
+		if (passengersForCar.size() < cars.get(car).getCapacity()) {
 			passengersForCar.add(this);
 			vehicleCarNumber = car;
 			return;
@@ -700,7 +687,7 @@ public final class Passenger extends PassengerSchema {
 	 */
 	private void alightVehicle() {
 		if (currentVehicle != null) {
-			currentVehicle.vehicleExtraData.passengers.forEach(passengersForCar -> passengersForCar.remove(this));
+			currentVehicle.passengers.forEach(passengersForCar -> passengersForCar.remove(this));
 		}
 	}
 
@@ -708,9 +695,10 @@ public final class Passenger extends PassengerSchema {
 		if (currentVehicle == null) {
 			return 0;
 		} else {
-			final long distance = Math.floorMod(getId(), Math.round(currentVehicle.vehicleExtraData.getTotalVehicleLength()));
+			final VehicleExtraData vehicleData = currentVehicle.getVehicleExtraData();
+			final long distance = Math.floorMod(getId(), Math.round(vehicleData.getTotalVehicleLength()));
 			double currentDistance = 0;
-			final ObjectImmutableList<VehicleCar> immutableVehicleCars = currentVehicle.vehicleExtraData.immutableVehicleCars;
+			final ObjectImmutableList<VehicleCar> immutableVehicleCars = vehicleData.immutableVehicleCars;
 			for (int i = 0; i < immutableVehicleCars.size(); i++) {
 				if (currentDistance >= distance) {
 					return i;

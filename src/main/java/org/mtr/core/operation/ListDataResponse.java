@@ -1,9 +1,12 @@
 package org.mtr.core.operation;
 
+import org.msgpack.core.MessageUnpacker;
+import org.mtr.core.data.ClientData;
 import org.mtr.core.data.Data;
 import org.mtr.core.generated.operation.ListDataResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
+import org.mtr.core.simulation.Simulator;
 
+import java.io.IOException;
 
 public final class ListDataResponse extends ListDataResponseSchema {
 
@@ -13,48 +16,20 @@ public final class ListDataResponse extends ListDataResponseSchema {
 		this.data = data;
 	}
 
-	public ListDataResponse(ReaderBase readerBase, Data data) {
-		super(readerBase);
+	public ListDataResponse(Fields fields, Data data) {
+		super(fields);
 		this.data = data;
-		updateData(readerBase);
 	}
 
-	@Override
-	protected Data stationsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data platformsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data sidingsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data routesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data depotsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data homesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data landmarksDataParameter() {
-		return data;
+	public ListDataResponse(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
+		this.data = data;
 	}
 
 	public ListDataResponse list() {
+		if (!(this.data instanceof final Simulator data)) {
+			throw new IllegalStateException("Only the simulator can list all entities");
+		}
 		stations.addAll(data.stations);
 		platforms.addAll(data.platforms);
 		sidings.addAll(data.sidings);
@@ -66,6 +41,9 @@ public final class ListDataResponse extends ListDataResponseSchema {
 	}
 
 	public void write() {
+		if (!(this.data instanceof final ClientData data)) {
+			throw new IllegalStateException("Apply decoded entities to client data only");
+		}
 		data.stations.clear();
 		data.stations.addAll(stations);
 		data.platforms.clear();

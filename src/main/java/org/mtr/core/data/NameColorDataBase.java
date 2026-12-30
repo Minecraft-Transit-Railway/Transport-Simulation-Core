@@ -3,12 +3,13 @@ package org.mtr.core.data;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.NameColorDataBaseSchema;
 import org.mtr.core.generated.data.StationSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.serializer.SerializedDataBaseWithId;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
@@ -35,8 +36,12 @@ public abstract class NameColorDataBase extends NameColorDataBaseSchema implemen
 	/**
 	 * Deserialisation constructor used by the wire / on-disk layer.
 	 */
-	public NameColorDataBase(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
+	public NameColorDataBase(Fields fields, Data data) {
+		super(fields, data);
+	}
+
+	public NameColorDataBase(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 	}
 
 	/**

@@ -1,7 +1,6 @@
 /**
- * Gradle build-tool entry points for Transport Simulation Core:
- * {@link org.mtr.core.Generator} (JSON schema &rarr; Java/TypeScript code generation) and
- * {@link org.mtr.core.WebserverSetup} (Angular build &rarr; embedded Java resource).
+ * Gradle build tools for the Java data models and the embedded website.
+ * See {@link org.mtr.core.generator.javadsl.GenerateModels} and {@link org.mtr.core.WebserverSetup}.
  */
 @NullMarked
 package org.mtr.core;

@@ -3,7 +3,6 @@ package org.mtr.core.integration;
 import com.google.gson.JsonObject;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.generated.integration.ResponseSchema;
-import org.mtr.core.tool.Utilities;
 
 public final class Response extends ResponseSchema {
 
@@ -16,7 +15,7 @@ public final class Response extends ResponseSchema {
 	}
 
 	public JsonObject getJson() {
-		final JsonObject jsonObject = Utilities.getJsonObjectFromData(this);
+		final JsonObject jsonObject = encodeJson();
 		if (data != null) {
 			jsonObject.add("data", data);
 		}

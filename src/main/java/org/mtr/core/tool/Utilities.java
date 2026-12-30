@@ -9,8 +9,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.Position;
-import org.mtr.core.serializer.JsonWriter;
-import org.mtr.core.serializer.SerializedDataBase;
 
 import java.util.Collection;
 import java.util.List;
@@ -197,11 +195,6 @@ public interface Utilities {
 		}
 	}
 
-	static <T extends SerializedDataBase> JsonObject getJsonObjectFromData(T data) {
-		final JsonObject jsonObject = new JsonObject();
-		data.serializeData(new JsonWriter(jsonObject));
-		return jsonObject;
-	}
 
 	static int clampSafe(int value, int min, int max) {
 		return Math.min(Math.max(value, min), max);

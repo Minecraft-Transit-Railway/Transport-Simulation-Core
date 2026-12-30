@@ -5,14 +5,15 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import it.unimi.dsi.fastutil.objects.ObjectObjectImmutablePair;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.PathDataSchema;
 import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.ConditionalList;
 import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
 
+import java.io.IOException;
 import java.util.Random;
 
 public class PathData extends PathDataSchema implements ConditionalList {
@@ -39,9 +40,13 @@ public class PathData extends PathDataSchema implements ConditionalList {
 		reversePositions = startPosition.compareTo(endPosition) > 0;
 	}
 
-	public PathData(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public PathData(Fields fields) {
+		super(fields);
+		reversePositions = startPosition.compareTo(endPosition) > 0;
+	}
+
+	public PathData(MessageUnpacker in) throws IOException {
+		super(in);
 		reversePositions = startPosition.compareTo(endPosition) > 0;
 	}
 
@@ -110,15 +115,15 @@ public class PathData extends PathDataSchema implements ConditionalList {
 		return endPosition.getY() < startPosition.getY();
 	}
 
-	public Vehicle.PositionAndTiltAngle getPositionAndTiltAngle(Data data, double rawValue) {
+	public VehicleCommon.PositionAndTiltAngle getPositionAndTiltAngle(Data data, double rawValue) {
 		writePathCache(data);
 
 		if (rail != null && rail.railMath.isValid()) {
-			return new Vehicle.PositionAndTiltAngle(rail.railMath.getPosition(rawValue, reversePositions), rail.railMath.getTiltAngle(rawValue, reversePositions));
+			return new VehicleCommon.PositionAndTiltAngle(rail.railMath.getPosition(rawValue, reversePositions), rail.railMath.getTiltAngle(rawValue, reversePositions));
 		} else {
 			// TODO better positioning when vehicle is moving too quickly
 			final double ratio = Utilities.clampSafe(rawValue / getRailLength(), 0, 1);
-			return new Vehicle.PositionAndTiltAngle(new Vector(
+			return new VehicleCommon.PositionAndTiltAngle(new Vector(
 				startPosition.getX() + ratio * (endPosition.getX() - startPosition.getX()) + 0.5,
 				startPosition.getY() + ratio * (endPosition.getY() - startPosition.getY()),
 				startPosition.getZ() + ratio * (endPosition.getZ() - startPosition.getZ()) + 0.5

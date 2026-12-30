@@ -1,7 +1,10 @@
 import com.github.jengelman.gradle.plugins.shadow.transformers.Log4j2PluginsCacheFileTransformer
+import io.freefair.gradle.plugins.lombok.tasks.Delombok
 import org.apache.tools.ant.filters.ReplaceTokens
-import org.mtr.core.Generator
 import org.mtr.core.WebserverSetup
+import org.mtr.core.generator.javadsl.Generate
+import org.mtr.core.generator.javadsl.GenerateModelSymbols
+import org.mtr.core.generator.javadsl.GenerateModels
 
 plugins {
 	java
@@ -73,6 +76,66 @@ publishing {
 	}
 }
 
+// Let the IDE and the generator resolve the same declarations without compiling them into main.
+val modelSymbols = tasks.register<GenerateModelSymbols>("generateModelSymbols") {
+	declarations.from(fileTree("src/dataModel/java") { include("**/*.java") })
+	rootPackages.set(listOf("org.mtr.core", "org.mtr.legacy"))
+	businessSources.from(fileTree("src/main/java/org/mtr") {
+		include("core/data/*.java", "core/oba/*.java", "core/operation/*.java", "core/map/*.java",
+			"core/integration/*.java", "legacy/data/*.java", "core/tool/Angle.java",
+			"core/serializer/SerializedDataBaseWithId.java")
+	})
+	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/symbols/java"))
+}
+val dataModel = sourceSets.create("dataModel") {
+	java.srcDir(modelSymbols)
+}
+dependencies {
+	add(dataModel.compileOnlyConfigurationName, files(Generate::class.java.protectionDomain.codeSource.location.toURI()))
+	add(dataModel.compileOnlyConfigurationName, "it.unimi.dsi:fastutil:+")
+	add(dataModel.compileOnlyConfigurationName, "org.jspecify:jspecify:+")
+}
+tasks.named<JavaCompile>(dataModel.compileJavaTaskName) {
+	enabled = false
+}
+
+fun GenerateModels.configureCoreModels() {
+	modelSources.from(dataModel.java)
+	modelClasspath.from(dataModel.compileClasspath)
+	rootPackage.set("org.mtr.core")
+	additionalRootPackages.add("org.mtr.legacy")
+	c2sEntries.addAll(listOf(
+		"DataRequest", "UpdateDataRequest", "DeleteDataRequest", "ListDataRequest",
+		"DepotOperationByIds", "BlockRails", "PressLift", "UpdateVehicleRidingEntities",
+		"NearbyAreasRequest", "RailsRequest", "ArrivalsRequest", "SetTime", "DepotOperationByName"
+	).map { "org.mtr.core.operation.$it" })
+	s2cEntries.addAll(listOf(
+		"DataResponse", "UpdateDataResponse", "DeleteDataResponse", "ListDataResponse",
+		"NearbyAreasResponse", "RailsResponse", "ArrivalsResponse", "DynamicDataResponse"
+	).map { "org.mtr.core.operation.$it" })
+}
+tasks.register<GenerateModels>("planModels") {
+	configureCoreModels()
+	planOnly.set(true)
+	outputDirectory.set(layout.buildDirectory.dir("reports/dataModel"))
+}
+
+val generateModels = tasks.register<GenerateModels>("generateModels") {
+	configureCoreModels()
+	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/main/java"))
+}
+val generateMapDtos = tasks.register<GenerateModels>("generateMapDtos") {
+	configureCoreModels()
+	typeScriptPackage.set("org.mtr.core.map")
+	outputDirectory.set(layout.buildDirectory.dir("generated/sources/dataModel/map/typescript"))
+}
+
+sourceSets.main {
+	java.srcDir(generateModels)
+	java.exclude("org/mtr/core/generated/*Schema.java")
+}
+sourceSets.test { java.exclude("org/mtr/core/generated/SchemaTests.java") }
+
 tasks {
 	jar {
 		manifest { attributes("Main-Class" to "org.mtr.core.Main") }
@@ -80,6 +143,8 @@ tasks {
 
 	shadowJar {
 		archiveClassifier.set("")
+		// The minimized runtime omits Log4j's processors. Do not advertise them to downstream javac.
+		exclude("META-INF/services/javax.annotation.processing.Processor")
 		mergeServiceFiles()
 		transform(Log4j2PluginsCacheFileTransformer())
 		minimize {
@@ -110,6 +175,7 @@ tasks {
 	}
 
 	javadoc {
+		exclude("org/mtr/core/generated/*Schema.java")
 		// Suppress "missing" doclint only (generated classes don't need javadoc)
 		(options as StandardJavadocDocletOptions).addStringOption("Xdoclint:all,-missing", "-quiet")
 	}
@@ -136,26 +202,17 @@ tasks {
 		}
 	}
 
-	val generateSchemaClassesTask = register("generateSchemaClasses") {
-		description = "Generate the schema classes"
-		inputs.dir("buildSrc/src/main/resources/schema")
-		outputs.dir("src/main/java/org/mtr/core/generated")
-		outputs.dir("src/main/java/org/mtr/legacy/generated")
-		outputs.dir("website/src/app/entity/generated")
-
-		doLast {
-			Generator.generateJava(project, "schema/data", "core/generated/data", "core.data", "core.simulation")
-			Generator.generateJava(project, "schema/legacy", "legacy/generated/data", "core.data", "legacy.data")
-			Generator.generateJava(project, "schema/integration", "core/generated/integration", "core.data", "core.integration")
-			Generator.generateJava(project, "schema/map", "core/generated/map", "core.map")
-			Generator.generateJava(project, "schema/oba", "core/generated/oba", "core.oba")
-			Generator.generateJava(project, "schema/operation", "core/generated/operation", "core.data", "core.operation")
-			Generator.generateTypeScript(project, "schema/map", "website/src/app/entity/generated")
-		}
+	val generateSchemaClassesTask = register<Sync>("generateSchemaClasses") {
+		description = "Generate Java schemas and publish map DTOs from dataModel"
+		dependsOn(generateModels)
+		from(generateMapDtos)
+		into("website/src/app/entity/generated")
+		preserve { exclude("*.ts") }
 	}
 
 	val setupWebserverTask = register("setupWebserver") {
 		description = "Setup webserver"
+		inputs.files(fileTree("website/dist/website/browser"))
 		outputs.file("src/main/java/org/mtr/core/generated/WebserverResources.java")
 
 		doLast {
@@ -163,7 +220,21 @@ tasks {
 		}
 	}
 
-	withType<JavaCompile> {
+	// Delombok scans whole directories and otherwise picks up excluded, obsolete schemas.
+	val delombokSources = register<Sync>("prepareDelombokSources") {
+		dependsOn(generateVersionTask, generateSchemaClassesTask, setupWebserverTask)
+		from(sourceSets.main.get().java)
+		into(layout.buildDirectory.dir("tmp/delombokSources"))
+	}
+	// The Lombok plugin assigns its input in afterEvaluate.
+	project.afterEvaluate {
+		tasks.named<Delombok>("delombok") {
+			dependsOn(delombokSources)
+			input.setFrom(delombokSources)
+		}
+	}
+
+	withType<JavaCompile>().matching { it.name != dataModel.compileJavaTaskName }.configureEach {
 		options.compilerArgs.addAll(
 			listOf(
 				"-Xlint:all",

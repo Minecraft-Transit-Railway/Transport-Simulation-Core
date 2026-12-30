@@ -2,8 +2,10 @@ package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.RoutePlatformDataSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 /**
  * One entry inside a {@link Route}'s ordered platform list: the id of the {@link Platform}
@@ -22,9 +24,16 @@ public final class RoutePlatformData extends RoutePlatformDataSchema {
 		super(platformId);
 	}
 
-	public RoutePlatformData(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public RoutePlatformData(Fields fields) {
+		super(fields);
+	}
+
+	public RoutePlatformData(MessageUnpacker in) throws IOException {
+		super(in);
+	}
+
+	public long getPlatformId() {
+		return platformId;
 	}
 
 	@Nullable

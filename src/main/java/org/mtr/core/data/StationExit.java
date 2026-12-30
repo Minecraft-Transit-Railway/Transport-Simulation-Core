@@ -1,8 +1,10 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.StationExitSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 /**
  * One labelled exit out of a {@link Station} &mdash; the "Exit A1, Hennessy Road" entries
@@ -18,9 +20,12 @@ public final class StationExit extends StationExitSchema implements Comparable<S
 		super();
 	}
 
-	public StationExit(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public StationExit(Fields fields) {
+		super(fields);
+	}
+
+	public StationExit(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public String getName() {

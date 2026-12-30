@@ -1,8 +1,10 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.PassengerDirectionSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.ConditionalList;
+
+import java.io.IOException;
 
 public final class PassengerDirection extends PassengerDirectionSchema implements ConditionalList {
 
@@ -10,9 +12,12 @@ public final class PassengerDirection extends PassengerDirectionSchema implement
 		super(routeId, startPlatformId, endPlatformId, startTime, endTime);
 	}
 
-	public PassengerDirection(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public PassengerDirection(Fields fields) {
+		super(fields);
+	}
+
+	public PassengerDirection(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	@Override

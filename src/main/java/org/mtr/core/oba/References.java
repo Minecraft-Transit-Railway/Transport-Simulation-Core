@@ -5,18 +5,12 @@ import it.unimi.dsi.fastutil.longs.LongAVLTreeSet;
 import org.mtr.core.data.Platform;
 import org.mtr.core.data.Route;
 import org.mtr.core.generated.oba.ReferencesSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
 public final class References extends ReferencesSchema {
 
 	private final IntAVLTreeSet routeColorsUsed = new IntAVLTreeSet();
 	private final LongAVLTreeSet platformIdsUsed = new LongAVLTreeSet();
-
-	public References(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
-	}
 
 	References() {
 	}

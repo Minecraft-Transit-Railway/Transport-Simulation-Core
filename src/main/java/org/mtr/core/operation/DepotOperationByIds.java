@@ -1,19 +1,24 @@
 package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Depot;
 import org.mtr.core.generated.operation.DepotOperationByIdsSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class DepotOperationByIds extends DepotOperationByIdsSchema {
 
 	public DepotOperationByIds() {
 	}
 
-	public DepotOperationByIds(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public DepotOperationByIds(Fields fields) {
+		super(fields);
+	}
+
+	public DepotOperationByIds(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public void addDepotId(long depotId) {

@@ -1,239 +1,216 @@
 package org.mtr.core.simulation;
 
-
 import it.unimi.dsi.fastutil.ints.IntIntImmutablePair;
-import it.unimi.dsi.fastutil.objects.*;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectSet;
 import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
-import org.msgpack.core.*;
-import org.mtr.core.serializer.MessagePackReader;
-import org.mtr.core.serializer.MessagePackWriter;
+import org.msgpack.core.MessagePack;
+import org.msgpack.core.MessagePacker;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.serializer.SerializedDataBaseWithId;
+import org.mtr.core.serializer.MessagePackReadChecks;
 
-import java.io.InputStream;
-import java.nio.file.DirectoryNotEmptyException;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Arrays;
-import java.util.concurrent.ExecutorService;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
-import java.util.function.Function;
-import java.util.stream.Stream;
+import java.util.zip.CRC32C;
+import java.util.zip.CheckedOutputStream;
 
+/** Compare individual save groups, but always replace a complete entity file. */
 @Log4j2
-public class FileLoader<T extends SerializedDataBaseWithId> {
+public final class FileLoader<T extends SerializedDataBaseWithId> {
 
 	public final String key;
 	private final ObjectSet<T> dataSet;
 	private final Path path;
-	private final boolean threadedFileLoading;
-	private final Object2IntAVLTreeMap<String> fileHashes = new Object2IntAVLTreeMap<>();
+	private final Encoder<T> allSaved;
+	private final Encoder<T> tracked;
+	private final @Nullable Encoder<T> trackedDeferred;
+	private final Frequency frequency;
+	private final Object2ObjectOpenHashMap<String, Baseline> baselines = new Object2ObjectOpenHashMap<>();
 
-	public FileLoader(ObjectSet<T> dataSet, Function<MessagePackReader, T> getData, Path rootPath, String key, boolean threadedFileLoading) {
+	public FileLoader(ObjectSet<T> dataSet, Path rootPath, String key, boolean threaded, Decoder<T> decoder, Encoder<T> allSaved, Encoder<T> tracked) {
+		this(dataSet, rootPath, key, threaded, decoder, allSaved, tracked, null, Frequency.ON_CHANGE);
+	}
+
+	public FileLoader(ObjectSet<T> dataSet, Path rootPath, String key, boolean threaded, Decoder<T> decoder, Encoder<T> allSaved, Encoder<T> tracked, @Nullable Encoder<T> trackedDeferred, Frequency frequency) {
 		this.key = key;
 		this.dataSet = dataSet;
 		path = rootPath.resolve(key);
-		createDirectory(path);
-		this.threadedFileLoading = threadedFileLoading;
-		readMessagePackFromFile(getData);
-	}
-
-	@Deprecated
-	public FileLoader(ObjectSet<T> dataSet, Function<MessagePackReader, T> getData, Path rootPath, String key) {
-		this(dataSet, getData, rootPath, key, false);
-	}
-
-	public IntIntImmutablePair save(boolean useReducedHash) {
-		final ObjectArrayList<T> dirtyData = new ObjectArrayList<>(dataSet);
-		final ObjectImmutableList<ObjectArrayList<String>> checkFilesToDelete = createEmptyList256();
-		fileHashes.keySet().forEach(fileName -> checkFilesToDelete.get(getParentInt(fileName)).add(fileName));
-
-		final int filesWritten = writeDirtyDataToFile(checkFilesToDelete, dirtyData, SerializedDataBaseWithId::getHexId, useReducedHash);
-		int filesDeleted = 0;
-
-		for (final ObjectArrayList<String> checkFilesToDeleteForParent : checkFilesToDelete) {
-			for (final String fileName : checkFilesToDeleteForParent) {
+		this.allSaved = allSaved;
+		this.tracked = tracked;
+		this.trackedDeferred = trackedDeferred;
+		this.frequency = frequency;
+		readFiles(path, threaded, decoder, (file, value) -> {
+			if (value.isValid()) {
+				dataSet.add(value);
 				try {
-					if (Files.deleteIfExists(path.resolve(fileName))) {
-						filesDeleted++;
-					}
+					baselines.put(file, new Baseline(hash(value, tracked), hash(value, trackedDeferred)));
 				} catch (Exception e) {
-					log.error("Failed to delete file {}", fileName, e);
+					log.error("Could not establish baseline for {}", file, e);
 				}
-				fileHashes.removeInt(fileName);
+			} else {
+				log.warn("Skipping invalid entity {}", file);
+			}
+		});
+	}
+
+	public IntIntImmutablePair save(boolean autoSave) {
+		final ObjectOpenHashSet<String> deleted = new ObjectOpenHashSet<>(baselines.keySet());
+		int filesWritten = 0;
+		int filesDeleted = 0;
+		for (final T value : dataSet) {
+			if (!value.isValid()) {
+				continue;
+			}
+			final String file = fileName(value.getHexId());
+			deleted.remove(file);
+			try {
+				final Baseline previous = baselines.get(file);
+				final long current = hash(value, tracked);
+				final boolean forced = frequency == Frequency.ALWAYS || !autoSave && frequency == Frequency.ALWAYS_DEFERRED;
+				final boolean changed = previous == null || previous.tracked != current;
+				if (!forced && !changed && autoSave) {
+					continue;
+				}
+				final long deferred = hash(value, trackedDeferred);
+				if (forced || changed || previous.deferred != deferred) {
+					replaceFile(path.resolve(file), value, allSaved);
+					baselines.put(file, new Baseline(current, deferred));
+					filesWritten++;
+				}
+			} catch (Exception e) {
+				log.error("Failed to save {}", path.resolve(file), e);
 			}
 		}
 
+		for (final String file : deleted) {
+			try {
+				if (Files.deleteIfExists(path.resolve(file))) {
+					filesDeleted++;
+				}
+				baselines.remove(file);
+			} catch (IOException e) {
+				log.error("Failed to delete {}", path.resolve(file), e);
+			}
+		}
 		return new IntIntImmutablePair(filesWritten, filesDeleted);
 	}
 
-	private void readMessagePackFromFile(Function<MessagePackReader, T> getData) {
-		if (threadedFileLoading) {
-			final Object2ObjectArrayMap<String, Future<@Nullable T>> futureDataMap = new Object2ObjectArrayMap<>();
-			try (final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor()) {
-				forEachDataFile((fileName, idFile) -> futureDataMap.put(fileName, executorService.submit(() -> readFile(getData, idFile))));
-				futureDataMap.forEach((fileName, futureData) -> {
-					try {
-						processFile(fileName, futureData.get());
-					} catch (InterruptedException e) {
-						Thread.currentThread().interrupt();
-						log.error("Interrupted while waiting for {}", fileName, e);
-					} catch (Exception e) {
-						log.error("Failed to load file {}", fileName, e);
-					}
-				});
+	public static String fileName(String id) {
+		return id.substring(Math.max(0, id.length() - 2)) + "/" + id;
+	}
+
+	public static <T> void replaceFile(Path target, T value, Encoder<T> encoder) throws IOException {
+		replaceFile(target, stream -> {
+			try (final MessagePacker out = MessagePack.newDefaultPacker(stream)) {
+				encoder.encode(value, out);
 			}
-		} else {
-			forEachDataFile((fileName, idFile) -> processFile(fileName, readFile(getData, idFile)));
-		}
+		});
 	}
 
-	private void forEachDataFile(BiConsumer<String, Path> consumer) {
-		try (final Stream<Path> pathStream = Files.list(path)) {
-			pathStream.forEach(idFolder -> {
-				try (final Stream<Path> folderStream = Files.list(idFolder)) {
-					folderStream.forEach(idFile -> consumer.accept(combineAsPath(idFolder, idFile), idFile));
-				} catch (Exception e) {
-					log.error("Failed to list files in {}", idFolder, e);
-				}
-
-				try {
-					Files.deleteIfExists(idFolder);
-					log.debug("Deleted empty folder: {}", idFolder);
-				} catch (DirectoryNotEmptyException ignored) {
-				} catch (Exception e) {
-					log.error("Failed to delete empty folder {}", idFolder, e);
-				}
-			});
-		} catch (Exception e) {
-			log.error("Failed to list directory {}", path, e);
-		}
-	}
-
-	private void processFile(String fileName, @Nullable T data) {
+	static void replaceFile(Path target, FileWriter writer) throws IOException {
+		Files.createDirectories(target.getParent());
+		final Path temp = Files.createTempFile(target.getParent(), ".saving-", ".tmp");
 		try {
-			if (data != null) {
-				if (data.isValid()) {
-					dataSet.add(data);
-				} else {
-					log.warn("Skipping invalid data: {}", data);
-				}
-				fileHashes.put(fileName, getHash(data, true));
+			try (final OutputStream out = Files.newOutputStream(temp)) {
+				writer.write(out);
 			}
-		} catch (Exception e) {
-			log.error("Failed to process file {}", fileName, e);
+			try {
+				Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} catch (AtomicMoveNotSupportedException ignored) {
+				Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			Files.deleteIfExists(temp);
 		}
 	}
 
-	private int writeDirtyDataToFile(ObjectImmutableList<ObjectArrayList<String>> checkFilesToDelete, ObjectArrayList<T> dirtyData, Function<T, String> getFileName, boolean useReducedHash) {
-		int filesWritten = 0;
-		while (!dirtyData.isEmpty()) {
-			final T data = dirtyData.removeFirst();
-
-			if (data.isValid()) {
-				final String fileName = getFileName.apply(data);
-				final String parentFolderName = getParent(fileName);
-				final String parentAndFileName = combineAsPath(parentFolderName, fileName);
-				final int hash = getHash(data, useReducedHash);
-
-				if (!fileHashes.containsKey(parentAndFileName) || hash != fileHashes.getInt(parentAndFileName)) {
-					createDirectory(path.resolve(parentFolderName));
-
-					try (final MessagePacker messagePacker = MessagePack.newDefaultPacker(Files.newOutputStream(path.resolve(parentAndFileName), StandardOpenOption.CREATE))) {
-						packMessage(messagePacker, data, useReducedHash);
-					} catch (Exception e) {
-						log.error("Failed to write file {}", parentAndFileName, e);
-					}
-
-					fileHashes.put(parentAndFileName, hash);
-					filesWritten++;
-				}
-
-				checkFilesToDelete.get(getParentInt(fileName)).remove(parentAndFileName);
-			}
-		}
-
-		return filesWritten;
-	}
-
-	@Nullable
-	private static <T extends SerializedDataBaseWithId> T readFile(Function<MessagePackReader, T> getData, Path idFile) {
-		try (final InputStream inputStream = Files.newInputStream(idFile)) {
-			try (final MessageUnpacker messageUnpacker = MessagePack.newDefaultUnpacker(inputStream)) {
-				return getData.apply(new MessagePackReader(messageUnpacker));
-			} catch (Exception e) {
-				log.error("Failed to process file {}", idFile, e);
-				if (e instanceof MessageTypeException) {
-					log.info("Deleting file with parsing error [{}]", idFile);
-					Files.deleteIfExists(idFile);
-				}
-			}
-		} catch (Exception e) {
-			log.error("Failed to open file {}", idFile, e);
-		}
-		return null;
-	}
-
-	private static String getParent(String fileName) {
-		return fileName.substring(Math.max(0, fileName.length() - 2));
-	}
-
-	private static int getParentInt(String fileName) {
-		try {
-			return Integer.parseInt(getParent(fileName), 16);
-		} catch (Exception e) {
-			log.error("Failed to parse parent index from {}", fileName, e);
+	private static <T> long hash(T value, @Nullable Encoder<T> encoder) throws IOException {
+		if (encoder == null) {
 			return 0;
 		}
-	}
-
-	private static ObjectImmutableList<ObjectArrayList<String>> createEmptyList256() {
-		final ObjectArrayList<ObjectArrayList<String>> list = new ObjectArrayList<>();
-		for (int i = 0; i <= 0xFF; i++) {
-			list.add(new ObjectArrayList<>());
+		final CRC32C checksum = new CRC32C();
+		try (final MessagePacker out = MessagePack.newDefaultPacker(new CheckedOutputStream(OutputStream.nullOutputStream(), checksum))) {
+			encoder.encode(value, out);
 		}
-		return new ObjectImmutableList<>(list);
+		return checksum.getValue();
 	}
 
-	private static String combineAsPath(Path parentFolderPath, Path filePath) {
-		return combineAsPath(parentFolderPath.getFileName().toString(), filePath.getFileName().toString());
-	}
-
-	private static String combineAsPath(String parentFolderName, String fileName) {
-		return String.format("%s/%s", parentFolderName, fileName);
-	}
-
-	private static int getHash(SerializedDataBaseWithId data, boolean useReducedHash) {
-		int hash = 0;
-		try (final MessageBufferPacker messageBufferPacker = MessagePack.newDefaultBufferPacker()) {
-			packMessage(messageBufferPacker, data, useReducedHash);
-			hash = Arrays.hashCode(messageBufferPacker.toByteArray());
-		} catch (Exception e) {
-			log.error("Failed to compute hash for {}", data, e);
+	/** Snapshot the original bucket entries before any migration writes new files. */
+	public static List<Path> listFiles(Path path) throws IOException {
+		if (Files.notExists(path)) {
+			return List.of();
 		}
-		return hash;
-	}
-
-	private static void packMessage(MessagePacker messagePacker, SerializedDataBaseWithId data, boolean useReducedHash) {
-		final MessagePackWriter messagePackWriter = new MessagePackWriter(messagePacker);
-		if (useReducedHash) {
-			data.serializeData(messagePackWriter);
-		} else {
-			data.serializeFullData(messagePackWriter);
+		try (final var stream = Files.walk(path, 2)) {
+			return stream.filter(Files::isRegularFile).filter(file -> path.equals(file.getParent().getParent()))
+					.filter(file -> !file.getFileName().toString().startsWith(".saving-")).toList();
 		}
-		messagePackWriter.serialize();
 	}
 
-	private static void createDirectory(Path path) {
-		if (!Files.exists(path)) {
-			try {
-				Files.createDirectories(path);
-			} catch (Exception e) {
-				log.error("Failed to create directory {}", path, e);
+	/** Preserve encounter order even with concurrent reads. */
+	private static <T> void readFiles(Path path, boolean threaded, Decoder<T> decoder, BiConsumer<String, T> accept) {
+		try (final var executor = threaded ? Executors.newVirtualThreadPerTaskExecutor() : null) {
+			final var files = listFiles(path);
+			final var futures = new ArrayList<Future<T>>();
+			if (executor != null) {
+				for (final Path file : files) {
+					futures.add(executor.submit(() -> readFile(file, decoder)));
+				}
 			}
+			for (int i = 0; i < files.size(); i++) {
+				final Path file = files.get(i);
+				try {
+					final T value = executor == null ? readFile(file, decoder) : futures.get(i).get();
+					accept.accept(file.getParent().getFileName() + "/" + file.getFileName(), value);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return;
+				} catch (Exception e) {
+					log.error("Failed to read {}", file, e);
+				}
+			}
+		} catch (IOException e) {
+			log.error("Failed to list {}", path, e);
 		}
+	}
+
+	private static <T> T readFile(Path file, Decoder<T> decoder) throws IOException {
+		// Older writers did not truncate existing files. Only the first map belongs to this entity.
+		try (final MessageUnpacker in = MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(Files.readAllBytes(file))) {
+			return decoder.decode(in);
+		}
+	}
+
+	@FunctionalInterface
+	interface FileWriter {
+		void write(OutputStream out) throws IOException;
+	}
+
+	private record Baseline(long tracked, long deferred) {
+	}
+
+	public enum Frequency {
+		ON_CHANGE, ALWAYS, ALWAYS_DEFERRED
+	}
+
+	@FunctionalInterface
+	public interface Decoder<T> {
+		T decode(MessageUnpacker in) throws IOException;
+	}
+
+	@FunctionalInterface
+	public interface Encoder<T> {
+		void encode(T value, MessagePacker out) throws IOException;
 	}
 }

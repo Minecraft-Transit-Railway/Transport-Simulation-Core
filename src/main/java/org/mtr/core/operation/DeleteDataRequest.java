@@ -5,21 +5,26 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.NameColorDataBase;
 import org.mtr.core.data.Position;
 import org.mtr.core.data.Rail;
 import org.mtr.core.generated.operation.DeleteDataRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class DeleteDataRequest extends DeleteDataRequestSchema {
 
 	public DeleteDataRequest() {
 	}
 
-	public DeleteDataRequest(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public DeleteDataRequest(Fields fields) {
+		super(fields);
+	}
+
+	public DeleteDataRequest(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public DeleteDataRequest addStationId(long stationId) {

@@ -19,9 +19,8 @@ import java.util.function.Supplier;
  * In-memory model shared between simulator-side ({@link Simulator}) and client-side
  * ({@link ClientData}) instances.
  *
- * <p>Holds the canonical {@link ObjectArraySet}s of every domain entity (stations, platforms,
- * sidings, routes, depots, lifts, rails, homes, landmarks) plus the cached {@code *IdMap} lookups
- * those entities expose to each other. {@code Simulator} is the single mutator on the simulation
+ * <p>Holds shared sets and lookups. The client and simulator own their respective
+ * siding, depot, home and landmark types. {@code Simulator} is the single mutator on the simulation
  * thread; {@code ClientData} is fed by incoming wire updates.</p>
  */
 @Log4j2
@@ -31,23 +30,15 @@ public abstract class Data {
 
 	public final ObjectArraySet<Station> stations = new ObjectArraySet<>();
 	public final ObjectArraySet<Platform> platforms = new ObjectArraySet<>();
-	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
 	public final ObjectArraySet<Route> routes = new ObjectArraySet<>();
-	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
 	public final ObjectArraySet<Lift> lifts = new ObjectArraySet<>();
 	public final ObjectArraySet<Rail> rails = new ObjectArraySet<>();
-	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();
-	public final ObjectArraySet<Landmark> landmarks = new ObjectArraySet<>();
 
 	public final Long2ObjectOpenHashMap<Station> stationIdMap = new Long2ObjectOpenHashMap<>();
 	public final Long2ObjectOpenHashMap<Platform> platformIdMap = new Long2ObjectOpenHashMap<>();
-	public final Long2ObjectOpenHashMap<Siding> sidingIdMap = new Long2ObjectOpenHashMap<>();
 	public final Long2ObjectOpenHashMap<Route> routeIdMap = new Long2ObjectOpenHashMap<>();
-	public final Long2ObjectOpenHashMap<Depot> depotIdMap = new Long2ObjectOpenHashMap<>();
 	public final Long2ObjectOpenHashMap<Lift> liftIdMap = new Long2ObjectOpenHashMap<>();
 	public final Object2ObjectOpenHashMap<String, Rail> railIdMap = new Object2ObjectOpenHashMap<>();
-	public final Long2ObjectOpenHashMap<Home> homeIdMap = new Long2ObjectOpenHashMap<>();
-	public final Long2ObjectOpenHashMap<Landmark> landmarkIdMap = new Long2ObjectOpenHashMap<>();
 
 	public final Object2ObjectOpenHashMap<Position, Object2ObjectOpenHashMap<Position, Rail>> positionsToRail = new Object2ObjectOpenHashMap<>();
 	public final Object2ObjectOpenHashMap<Position, Rail> runwaysInbound = new Object2ObjectOpenHashMap<>();
@@ -91,53 +82,37 @@ public abstract class Data {
 
 			if (this instanceof Simulator) {
 				platforms.removeIf(SavedRailBase::isInvalidSavedRail);
-				sidings.removeIf(SavedRailBase::isInvalidSavedRail);
 			}
 
 			mapIds(stationIdMap, stations);
 			mapIds(platformIdMap, platforms);
-			mapIds(sidingIdMap, sidings);
 			mapIds(routeIdMap, routes);
-			mapIds(depotIdMap, depots);
 			mapIds(liftIdMap, lifts);
 			mapIds(railIdMap, rails);
-			mapIds(homeIdMap, homes);
-			mapIds(landmarkIdMap, landmarks);
 
-			mapAreasAndSavedRails(platforms, stations);
-			mapAreasAndSavedRails(sidings, depots);
-
-			// clear platform routes
-			// clear platform route colors
-			// clear platform to position
-			// write platform to position
 			platformIdToPosition.clear();
+			stations.forEach(station -> station.savedRails.clear());
 			platforms.forEach(platform -> {
+				platform.area = findArea(platform, stations);
+				if (platform.area != null) {
+					platform.area.savedRails.add(platform);
+				}
 				platform.routes.clear();
 				platform.routeColors.clear();
 				platformIdToPosition.put(platform.getId(), platform.getMidPosition());
 			});
 
-			// clear route depots
 			// write route platforms
 			// write route platform routes
 			// write route platform colors
 			routes.forEach(route -> {
-				route.depots.clear();
 				route.getRoutePlatforms().forEach(routePlatformData -> routePlatformData.writePlatformCache(route, platformIdMap));
-				route.getRoutePlatforms().removeIf(routePlatformData -> routePlatformData.platform == null);
+				if (this instanceof Simulator) {
+					route.depots.clear();
+					route.getRoutePlatforms().removeIf(routePlatformData -> routePlatformData.platform == null);
+				}
 			});
-
-			// clear depot routes
-			// write route depots
-			// write depot routes
-			// clear all platforms in route
-			// write all platforms in route
-			// write path data cache
-			depots.forEach(depot -> {
-				depot.writeRouteCache(routeIdMap);
-				depot.writePathCache();
-			});
+			syncLocalData();
 
 			// clear station connections
 			// write station connections using spatial grid for efficiency
@@ -262,7 +237,7 @@ public abstract class Data {
 		newInnerMap.put(key2, putValue.apply(newInnerMap.get(key2)));
 	}
 
-	private static <U extends NameColorDataBase> void mapIds(Long2ObjectMap<U> map, ObjectSet<U> source) {
+	protected static <U extends NameColorDataBase> void mapIds(Long2ObjectMap<U> map, ObjectSet<U> source) {
 		map.clear();
 		source.forEach(data -> map.put(data.getId(), data));
 	}
@@ -272,19 +247,22 @@ public abstract class Data {
 		source.forEach(data -> map.put(data.getHexId(), data));
 	}
 
-	private static <U extends SavedRailBase<U, V>, V extends AreaBase<V, U>> void mapAreasAndSavedRails(ObjectArraySet<U> savedRails, ObjectArraySet<V> areas) {
-		areas.forEach(area -> area.savedRails.clear());
-		savedRails.forEach(savedRail -> {
-			savedRail.area = null;
-			final Position pos = savedRail.getMidPosition();
-			for (final V area : areas) {
-				if (area.isTransportMode(savedRail) && area.inArea(pos)) {
-					savedRail.area = area;
-					area.savedRails.add(savedRail);
-					break;
-				}
+	protected abstract void syncLocalData();
+
+	protected static <D extends DepotCommon> @Nullable D bindSiding(SidingCommon siding, ObjectArraySet<D> depots) {
+		final D depot = findArea(siding, depots);
+		siding.bindArea(depot);
+		return depot;
+	}
+
+	private static <A extends AreaBase> @Nullable A findArea(SavedRailBase rail, ObjectArraySet<A> areas) {
+		rail.updateRailCache();
+		final Position midpoint = rail.getMidPosition();
+		for (final A area : areas) {
+			if (area.isTransportMode(rail) && area.inArea(midpoint)) {
+				return area;
 			}
-			savedRail.updateRailCache();
-		});
+		}
+		return null;
 	}
 }

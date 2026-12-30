@@ -1,21 +1,14 @@
 package org.mtr.core.servlet;
 
 import org.jspecify.annotations.Nullable;
-import org.mtr.core.data.Depot;
-import org.mtr.core.data.Platform;
-import org.mtr.core.data.Siding;
-import org.mtr.core.data.Station;
 import org.mtr.core.operation.*;
-import org.mtr.core.serializer.JsonReader;
-import org.mtr.core.serializer.SerializedDataBase;
 import org.mtr.core.simulation.Simulator;
-import org.mtr.core.tool.Utilities;
 
 /**
  * Dispatch table for the simulator's operation wire protocol.
  *
  * <p>Every {@code public static final String} on this class names a {@code lower_snake_case}
- * operation key (per CODE_STYLES §1.3). {@link #process(String, SerializedDataBase, Simulator)}
+ * operation key (per CODE_STYLES §1.3). {@link #process(String, Object, Simulator)}
  * routes an incoming {@code (key, payload)} pair to the matching request DTO and returns the
  * response payload (or {@code null} for fire-and-forget operations).</p>
  */
@@ -35,7 +28,7 @@ public final class OperationProcessor {
 	 */
 	public static final String DELETE_DATA = "delete_data";
 	/**
-	 * List entities matching a filter.
+	 * List all entities for the dashboard.
 	 */
 	public static final String LIST_DATA = "list_data";
 	/**
@@ -110,70 +103,38 @@ public final class OperationProcessor {
 	public static final String GENERATION_STATUS_UPDATE = "generation_status_update";
 
 	/**
-	 * Dispatch an incoming {@code (key, data)} pair to its handler.
+	 * Dispatches the payload for its operation key on the simulator thread, without copying it.
+	 * Enqueuing a mutable request transfers exclusive ownership of its entire mutable object graph
+	 * to one simulator. Handlers may retain request elements in live entities. A broadcast shares
+	 * one payload across simulators, so every handler must treat it and its contents as read-only.
+	 * Use separate requests for edits in multiple dimensions.
 	 *
-	 * @param key       one of the operation keys defined on this class
-	 * @param data      the request payload, already wrapped in a {@link SerializedDataBase}
-	 * @param simulator simulator the operation should be applied to
-	 * @return the response payload to send back to the client, or {@code null} for fire-and-forget operations
-	 * (and for an unknown {@code key}).
+	 * <p>Responses may refer to live simulator entities. A caller needing a point-in-time snapshot
+	 * must encode or copy it on the simulator thread before handing it off.
 	 */
 	@Nullable
-	public static SerializedDataBase process(String key, SerializedDataBase data, Simulator simulator) {
-		// TODO is there a better way to create these objects than to cast to a JSON and back?
-		final JsonReader jsonReader = new JsonReader(Utilities.getJsonObjectFromData(data));
-
-		return switch (key) {
-			case GET_DATA -> new DataRequest(jsonReader).getData(simulator);
-			case UPDATE_DATA -> new UpdateDataRequest(jsonReader, simulator).update();
-			case DELETE_DATA -> new DeleteDataRequest(jsonReader).delete(simulator);
-			case LIST_DATA -> new ListDataResponse(jsonReader, simulator).list();
-			case ARRIVALS -> new ArrivalsRequest(jsonReader).getArrivals(simulator);
-			case SET_TIME -> {
-				new SetTime(jsonReader).setGameTime(simulator);
-				yield null;
-			}
-			case UPDATE_RIDING_ENTITIES -> new UpdateVehicleRidingEntities(jsonReader).update(simulator);
-			case BLOCK_RAILS -> {
-				new BlockRails(jsonReader).blockRails(simulator);
-				yield null;
-			}
-			case PRESS_LIFT -> {
-				new PressLift(jsonReader).pressLift(simulator);
-				yield null;
-			}
-			case NEARBY_STATIONS -> new NearbyAreasRequest<Station, Platform>(jsonReader).query(simulator, simulator.stations);
-			case NEARBY_DEPOTS -> new NearbyAreasRequest<Depot, Siding>(jsonReader).query(simulator, simulator.depots);
-			case RAILS -> new RailsRequest(jsonReader).query(simulator);
-			case GENERATE_BY_DEPOT_IDS -> {
-				new DepotOperationByIds(jsonReader).generate(simulator);
-				yield null;
-			}
-			case GENERATE_BY_DEPOT_NAME -> {
-				new DepotOperationByName(jsonReader).generate(simulator);
-				yield null;
-			}
-			case GENERATE_BY_LIFT -> {
-				new GenerateByLift(jsonReader, simulator).generate();
-				yield null;
-			}
-			case CLEAR_BY_DEPOT_IDS -> {
-				new DepotOperationByIds(jsonReader).clear(simulator);
-				yield null;
-			}
-			case CLEAR_BY_DEPOT_NAME -> {
-				new DepotOperationByName(jsonReader).clear(simulator);
-				yield null;
-			}
-			case INSTANT_DEPLOY_BY_DEPOT_IDS -> {
-				new DepotOperationByIds(jsonReader).instantDeploy(simulator);
-				yield null;
-			}
-			case INSTANT_DEPLOY_BY_DEPOT_NAME -> {
-				new DepotOperationByName(jsonReader).instantDeploy(simulator);
-				yield null;
-			}
-			default -> null;
-		};
+	public static Object process(String key, Object data, Simulator simulator) {
+		switch (key) {
+			case GET_DATA -> { return ((DataRequest) data).getData(simulator); }
+			case UPDATE_DATA -> { return ((UpdateDataRequest) data).update(simulator); }
+			case DELETE_DATA -> { return ((DeleteDataRequest) data).delete(simulator); }
+			case LIST_DATA -> { return ((ListDataRequest) data).list(simulator); }
+			case ARRIVALS -> { return ((ArrivalsRequest) data).getArrivals(simulator); }
+			case SET_TIME -> ((SetTime) data).setGameTime(simulator);
+			case UPDATE_RIDING_ENTITIES -> ((UpdateVehicleRidingEntities.PlayerUpdate) data).update(simulator);
+			case BLOCK_RAILS -> ((BlockRails) data).blockRails(simulator);
+			case PRESS_LIFT -> ((PressLift) data).pressLift(simulator);
+			case NEARBY_STATIONS -> { return ((NearbyAreasRequest) data).query(simulator.stations); }
+			case NEARBY_DEPOTS -> { return ((NearbyAreasRequest) data).query(simulator.depots); }
+			case RAILS -> { return ((RailsRequest) data).query(simulator); }
+			case GENERATE_BY_DEPOT_IDS -> ((DepotOperationByIds) data).generate(simulator);
+			case GENERATE_BY_DEPOT_NAME -> ((DepotOperationByName) data).generate(simulator);
+			case GENERATE_BY_LIFT -> ((GenerateByLiftRequest) data).generate(simulator);
+			case CLEAR_BY_DEPOT_IDS -> ((DepotOperationByIds) data).clear(simulator);
+			case CLEAR_BY_DEPOT_NAME -> ((DepotOperationByName) data).clear(simulator);
+			case INSTANT_DEPLOY_BY_DEPOT_IDS -> ((DepotOperationByIds) data).instantDeploy(simulator);
+			case INSTANT_DEPLOY_BY_DEPOT_NAME -> ((DepotOperationByName) data).instantDeploy(simulator);
+		}
+		return null;
 	}
 }

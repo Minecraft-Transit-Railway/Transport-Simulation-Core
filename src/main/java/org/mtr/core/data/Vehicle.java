@@ -1,33 +1,23 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.booleans.BooleanBooleanImmutablePair;
-import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.doubles.DoubleDoubleImmutablePair;
 import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongObjectImmutablePair;
 import it.unimi.dsi.fastutil.objects.*;
-import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.generated.data.VehicleSchema;
-import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
-import org.mtr.core.tool.Vector;
 
 import java.util.UUID;
 
 /**
- * A single train / boat / cable car / airplane consist running along a {@link Siding}.
- *
- * <p>Lives both server-side (where it owns its motion physics, signal blocks and door state)
- * and client-side (where it is replayed from sync snapshots) — see {@link #isClientside}. The
- * physics step is split into {@link #simulateMoving}, {@link #simulateStopped} and
- * {@link #simulateInDepot} depending on the vehicle's state at the start of the tick.</p>
+ * A simulator vehicle. Each tick resolves signals, dispatch, dwell and driver input before
+ * publishing motion controls for client replay. See {@link VehicleCommon} for shared physics.
  */
-@Log4j2
-public class Vehicle extends VehicleSchema implements Utilities {
+public class Vehicle extends VehicleSchema {
 
 	/**
 	 * The amount of time to check for a blocked status again after detecting a blocked status.
@@ -46,69 +36,31 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	 */
 	private long lastMovementMillis;
 
-	public final VehicleExtraData vehicleExtraData;
+	private final Simulator simulator;
 	@Nullable
 	private final Siding siding;
-	/**
-	 * If a vehicle is clientside, don't open the doors or start up automatically. Always wait for a socket update instead.
-	 */
-	private final boolean isClientside;
 
-	public static final int MAX_POWER_LEVEL = 7;
-	public static final int POWER_LEVEL_RATIO = 5;
-	public static final int DOOR_MOVE_TIME = 3200;
+	/** Runtime occupancy by car. Restored from the home passengers after all sidings are initialized. */
+	public final ObjectImmutableList<ObjectArraySet<Passenger>> passengers = new ObjectImmutableList<>(
+		vehicleExtraData.immutableVehicleCars.stream().map(car -> new ObjectArraySet<Passenger>()).toList()
+	);
+
 	private static final int DOOR_DELAY = 1000;
 	/**
 	 * Vehicles that do not move for this long while on-route are treated as jammed.
 	 */
 	private static final long JAM_THRESHOLD = 5 * MILLIS_PER_MINUTE;
 
-	public Vehicle(VehicleExtraData vehicleExtraData, @Nullable Siding siding, TransportMode transportMode, Data data) {
-		super(transportMode, data);
+	public Vehicle(VehicleExtraData vehicleExtraData, @Nullable Siding siding, TransportMode transportMode, Simulator simulator) {
+		super(vehicleExtraData, transportMode, simulator);
 		this.siding = siding;
-		this.vehicleExtraData = vehicleExtraData;
-		this.isClientside = !(data instanceof Simulator);
+		this.simulator = simulator;
 	}
 
-	public Vehicle(VehicleExtraData vehicleExtraData, @Nullable Siding siding, ReaderBase readerBase, Data data) {
-		super(readerBase, data);
+	public Vehicle(Fields fields, VehicleExtraData vehicleExtraData, @Nullable Siding siding, Simulator simulator) {
+		super(fields, vehicleExtraData, simulator);
 		this.siding = siding;
-		this.vehicleExtraData = vehicleExtraData;
-		this.isClientside = !(data instanceof Simulator);
-		updateData(readerBase);
-	}
-
-	/**
-	 * Internal-only: the single-argument constructor used by
-	 * {@link org.mtr.core.operation.VehicleUpdate} when reconstructing a vehicle from a network
-	 * update. Wraps the read in a fresh {@link ClientData} so the resulting vehicle has somewhere
-	 * to look up cached references. <strong>Do not call from user code.</strong>
-	 */
-	@Deprecated
-	@SuppressWarnings("DeprecatedIsStillUsed")
-	public Vehicle(ReaderBase readerBase) {
-		this(new VehicleExtraData(readerBase), null, readerBase, new ClientData());
-	}
-
-	@Override
-	public boolean isValid() {
-		return true;
-	}
-
-	public boolean isMoving() {
-		return speed != 0;
-	}
-
-	public boolean getIsOnRoute() {
-		return railProgress > vehicleExtraData.getDefaultPosition();
-	}
-
-	public boolean getReversed() {
-		return reversed;
-	}
-
-	public boolean closeToDepot() {
-		return !getIsOnRoute() || railProgress < vehicleExtraData.getTotalVehicleLength() + vehicleExtraData.getRailLength();
+		this.simulator = simulator;
 	}
 
 	/**
@@ -139,30 +91,24 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		manualCooldown = vehicleExtraData.getIsManualAllowed() && containsDriverAndDoorOverride.leftBoolean() ? vehicleExtraData.getManualToAutomaticTime() : Math.max(0, manualCooldown - millisElapsed);
 		doorCooldown = vehicleExtraData.getDoorMultiplier() > 0 || containsDriverAndDoorOverride.rightBoolean() ? DOOR_MOVE_TIME + DOOR_DELAY : Math.max(0, doorCooldown - millisElapsed);
 
-		if (getIsOnRoute()) {
-			if (vehicleExtraData.getRepeatIndex2() == 0 && railProgress >= vehicleExtraData.getTotalDistance() - (vehicleExtraData.getRailLength() - vehicleExtraData.getTotalVehicleLength()) / 2) {
-				// If the route does not repeat infinitely and the vehicle is reaching the end
-				currentIndex = 0;
-				if (!isClientside) {
-					vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
-				}
-				vehicleExtraData.passengers.forEach(ObjectArraySet::clear);
-				simulateInDepot();
-			} else {
-				// If the vehicle is on route normally
-				currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress);
-				if (speed <= 0) {
-					// If the vehicle is stopped (at a platform or waiting for a signal)
-					speed = 0;
-					simulateStopped(millisElapsed, vehiclePositions, currentIndex);
-				} else {
-					// If the vehicle is moving normally
-					simulateMoving(millisElapsed, vehiclePositions, currentIndex);
-				}
-			}
-		} else {
+		if (!getIsOnRoute()) {
 			currentIndex = 0;
 			simulateInDepot();
+		} else if (hasReachedDepot()) {
+			currentIndex = 0;
+			vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
+			passengers.forEach(ObjectArraySet::clear);
+			simulateInDepot();
+		} else {
+			currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress);
+			if (speed <= 0) {
+				// If the vehicle is stopped (at a platform or waiting for a signal)
+				speed = 0;
+				simulateStopped(millisElapsed, vehiclePositions, currentIndex);
+			} else {
+				// If the vehicle is moving normally
+				simulateMoving(millisElapsed, vehiclePositions, currentIndex);
+			}
 		}
 
 		stoppingCooldown = Math.max(0, stoppingCooldown - millisElapsed);
@@ -178,40 +124,32 @@ public class Vehicle extends VehicleSchema implements Utilities {
 			}
 		}
 
-		if (!isClientside) {
-			if (data instanceof final Simulator simulator) {
-				// Remove entities that have dismounted
-				vehicleExtraData.removeRidingEntitiesIf(vehicleRidingEntity -> !simulator.isRiding(vehicleRidingEntity.uuid, id));
+		// Remove entities that have dismounted
+		vehicleExtraData.removeRidingEntitiesIf(vehicleRidingEntity -> !simulator.isRiding(vehicleRidingEntity.uuid, id));
 
-				// Check jam status. Only vehicles that are actually on a route can jam it; vehicles
-				// parked in a siding are expected to be stationary and must not block their own departure.
-				if (getIsOnRoute() && simulator.getCurrentMillis() - lastMovementMillis >= JAM_THRESHOLD) {
-					simulator.markRouteJammed(vehicleExtraData.getPreviousRouteId());
-					simulator.markRouteJammed(vehicleExtraData.getThisRouteId());
-					simulator.markRouteJammed(vehicleExtraData.getNextRouteId());
-				}
-			}
-
-			// Update the manual state for the client
-			vehicleExtraData.setIsCurrentlyManual(isCurrentlyManual());
+		// Check jam status. Only vehicles that are actually on a route can jam it; vehicles
+		// parked in a siding are expected to be stationary and must not block their own departure.
+		if (getIsOnRoute() && simulator.getCurrentMillis() - lastMovementMillis >= JAM_THRESHOLD) {
+			simulator.markRouteJammed(vehicleExtraData.getPreviousRouteId());
+			simulator.markRouteJammed(vehicleExtraData.getThisRouteId());
+			simulator.markRouteJammed(vehicleExtraData.getNextRouteId());
 		}
+
+		// Update the manual state for the client
+		vehicleExtraData.setIsCurrentlyManual(isCurrentlyManual());
 	}
 
 	public void startUp(long newDepartureIndex, long newSidingDepartureTime) {
-		if (isClientside) {
-			log.warn("Vehicle#startUp should only be called on the server side!");
-		}
-
 		vehicleExtraData.closeDoors();
-		lastMovementMillis = data.getCurrentMillis();
+		lastMovementMillis = simulator.getCurrentMillis();
 
 		// Ensure doors are closed before starting up
 		if (doorCooldown == 0) {
 			departureIndex = newDepartureIndex;
 			sidingDepartureTime = newSidingDepartureTime;
-			railProgress += Siding.ACCELERATION_DEFAULT;
+			railProgress += SidingCommon.ACCELERATION_DEFAULT;
 			elapsedDwellTime = 0;
-			speed = Siding.ACCELERATION_DEFAULT;
+			speed = SidingCommon.ACCELERATION_DEFAULT;
 			atoOverride = false;
 			vehicleExtraData.setSpeedTarget(speed);
 			setNextStoppingIndex();
@@ -258,11 +196,9 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	}
 
 	private boolean isDeploymentBlocked(@Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
-		if (data instanceof final Simulator simulator && (
-			simulator.isRouteJammed(vehicleExtraData.getPreviousRouteId()) ||
+		if (simulator.isRouteJammed(vehicleExtraData.getPreviousRouteId()) ||
 				simulator.isRouteJammed(vehicleExtraData.getThisRouteId()) ||
-				simulator.isRouteJammed(vehicleExtraData.getNextRouteId())
-		)) {
+				simulator.isRouteJammed(vehicleExtraData.getNextRouteId())) {
 			return true;
 		}
 
@@ -270,7 +206,7 @@ public class Vehicle extends VehicleSchema implements Utilities {
 			return false;
 		}
 
-		final double deploymentProgress = vehicleExtraData.getDefaultPosition() + Siding.ACCELERATION_DEFAULT;
+		final double deploymentProgress = vehicleExtraData.getDefaultPosition() + SidingCommon.ACCELERATION_DEFAULT;
 		final int currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, deploymentProgress);
 		final double deploymentClearance = vehicleExtraData.getTotalVehicleLength() + transportMode.stoppingSpace;
 		// Probe without reserving signals. A failed deployment attempt must not leave stale reservations
@@ -278,80 +214,46 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		return currentIndex >= 0 && railBlockedDistance(currentIndex, deploymentProgress, deploymentClearance, vehiclePositions, false, false) >= 0;
 	}
 
-	public long getDepartureIndex() {
-		return departureIndex;
-	}
+	void updateRidingEntities(ObjectArrayList<VehicleRidingEntity> vehicleRidingEntities) {
+		final ObjectOpenHashSet<UUID> uuidToRemove = new ObjectOpenHashSet<>();
+		final ObjectOpenHashSet<VehicleRidingEntity> vehicleRidingEntitiesToAdd = new ObjectOpenHashSet<>();
 
-	public ObjectArrayList<ObjectObjectImmutablePair<VehicleCar, ObjectArrayList<BogiePosition>>> getVehicleCarsAndPositions() {
-		final ObjectArrayList<ObjectObjectImmutablePair<VehicleCar, ObjectArrayList<BogiePosition>>> vehicleCarsAndPositions = new ObjectArrayList<>();
-		double checkRailProgress = railProgress - (reversed ? vehicleExtraData.getTotalVehicleLength() : 0);
+		vehicleRidingEntities.forEach(vehicleRidingEntity -> {
+			uuidToRemove.add(vehicleRidingEntity.uuid);
 
-		for (int i = 0; i < vehicleExtraData.immutableVehicleCars.size(); i++) {
-			final VehicleCar vehicleCar = vehicleExtraData.immutableVehicleCars.get(i);
-			checkRailProgress += (reversed ? 1 : -1) * vehicleCar.getCouplingPadding1(i == 0);
-			final double halfLength = vehicleCar.getLength() / 2;
-			final ObjectArrayList<BogiePosition> bogiePositionsList = new ObjectArrayList<>();
-			final DoubleArrayList overrideY = new DoubleArrayList(); // For airplanes, don't nosedive when descending
-			bogiePositionsList.add(getBogiePositions(checkRailProgress + (reversed ? 1 : -1) * (halfLength + vehicleCar.getBogie1Position()), overrideY));
-
-			if (!vehicleCar.hasOneBogie) {
-				bogiePositionsList.add(getBogiePositions(checkRailProgress + (reversed ? 1 : -1) * (halfLength + vehicleCar.getBogie2Position()), overrideY));
+			if (vehicleRidingEntity.isOnVehicle()) {
+				vehicleRidingEntitiesToAdd.add(vehicleRidingEntity);
+				simulator.ride(vehicleRidingEntity.uuid, id);
+			} else {
+				simulator.stopRiding(vehicleRidingEntity.uuid);
 			}
 
-			vehicleCarsAndPositions.add(new ObjectObjectImmutablePair<>(vehicleCar, bogiePositionsList));
-			checkRailProgress += (reversed ? 1 : -1) * vehicleCar.getTotalLength(true, false);
-		}
-
-		return vehicleCarsAndPositions;
-	}
-
-	@Nullable
-	public PositionAndTiltAngle getHeadPositionAndTiltAngle() {
-		return getPositionAndTiltAngle(railProgress, new DoubleArrayList());
-	}
-
-	void updateRidingEntities(ObjectArrayList<VehicleRidingEntity> vehicleRidingEntities) {
-		if (!isClientside && data instanceof final Simulator simulator) {
-			final ObjectOpenHashSet<UUID> uuidToRemove = new ObjectOpenHashSet<>();
-			final ObjectOpenHashSet<VehicleRidingEntity> vehicleRidingEntitiesToAdd = new ObjectOpenHashSet<>();
-
-			vehicleRidingEntities.forEach(vehicleRidingEntity -> {
-				uuidToRemove.add(vehicleRidingEntity.uuid);
-
-				if (vehicleRidingEntity.isOnVehicle()) {
-					vehicleRidingEntitiesToAdd.add(vehicleRidingEntity);
-					simulator.ride(vehicleRidingEntity.uuid, id);
-				} else {
-					simulator.stopRiding(vehicleRidingEntity.uuid);
-				}
-
-				if (vehicleExtraData.getIsManualAllowed() && vehicleRidingEntity.isDriver()) {
-					final int powerLevel = vehicleExtraData.getPowerLevel();
-					if (vehicleRidingEntity.manualToggleDoors()) {
-						if (speed > 0) {
-							vehicleExtraData.closeDoors();
-						} else {
-							vehicleExtraData.toggleDoors();
-						}
-					}
-
-					if (vehicleRidingEntity.manualToggleAto()) {
-						atoOverride = speed > 0 && !atoOverride;
-					}
-
-					if (vehicleRidingEntity.manualAccelerate()) {
-						vehicleExtraData.setPowerLevel(Math.min(powerLevel + 1, MAX_POWER_LEVEL));
-						atoOverride = false;
-					} else if (vehicleRidingEntity.manualBrake()) {
-						vehicleExtraData.setPowerLevel(Math.max(powerLevel - 1, -MAX_POWER_LEVEL - 1));
-						atoOverride = false;
+			if (vehicleExtraData.getIsManualAllowed() && vehicleRidingEntity.isDriver()) {
+				final int powerLevel = vehicleExtraData.getPowerLevel();
+				if (vehicleRidingEntity.manualToggleDoors()) {
+					if (speed > 0) {
+						vehicleExtraData.closeDoors();
+					} else {
+						vehicleExtraData.toggleDoors();
 					}
 				}
-			});
 
-			vehicleExtraData.removeRidingEntitiesIf(vehicleRidingEntity -> uuidToRemove.contains(vehicleRidingEntity.uuid));
-			vehicleExtraData.addRidingEntities(vehicleRidingEntitiesToAdd);
-		}
+				if (vehicleRidingEntity.manualToggleAto()) {
+					atoOverride = speed > 0 && !atoOverride;
+				}
+
+				if (vehicleRidingEntity.manualAccelerate()) {
+					vehicleExtraData.setPowerLevel(Math.min(powerLevel + 1, MAX_POWER_LEVEL));
+					atoOverride = false;
+				} else if (vehicleRidingEntity.manualBrake()) {
+					vehicleExtraData.setPowerLevel(Math.max(powerLevel - 1, -MAX_POWER_LEVEL - 1));
+					atoOverride = false;
+				}
+			}
+		});
+
+		vehicleExtraData.removeRidingEntitiesIf(vehicleRidingEntity -> uuidToRemove.contains(vehicleRidingEntity.uuid));
+		vehicleExtraData.addRidingEntities(vehicleRidingEntitiesToAdd);
 	}
 
 	long getSidingDepartureTime() {
@@ -359,25 +261,17 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	}
 
 	private void simulateInDepot() {
-		railProgress = vehicleExtraData.getDefaultPosition();
-		reversed = false;
-		speed = 0;
+		resetInDepot();
 		nextStoppingIndexAto = 0;
 		nextStoppingIndexManual = 0;
-		departureIndex = -1;
 		sidingDepartureTime = -1;
-		vehicleExtraData.closeDoors();
 
-		if (!isClientside && isCurrentlyManual() && vehicleExtraData.getPowerLevel() > 0) {
-			startUp(-1, data.getCurrentMillis());
+		if (isCurrentlyManual() && vehicleExtraData.getPowerLevel() > 0) {
+			startUp(-1, simulator.getCurrentMillis());
 		}
 	}
 
 	private void simulateStopped(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, int currentIndex) {
-		if (isClientside) {
-			return;
-		}
-
 		final PathData pathData = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex);
 		if (pathData == null) {
 			return;
@@ -387,7 +281,7 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		stoppingCooldown = 0;
 
 		if (isCurrentlyManual()) {
-			lastMovementMillis = data.getCurrentMillis();
+			lastMovementMillis = simulator.getCurrentMillis();
 			if (railProgress == pathData.getStartDistance()) {
 				// Stopped behind a node
 				final PathData currentPathData = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1);
@@ -422,7 +316,7 @@ public class Vehicle extends VehicleSchema implements Utilities {
 
 				if (totalDwellMillis > 0 && elapsedDwellTime >= DOOR_DELAY && elapsedDwellTime < doorCloseTime) {
 					vehicleExtraData.openDoors();
-					lastMovementMillis = data.getCurrentMillis();
+					lastMovementMillis = simulator.getCurrentMillis();
 				} else if (elapsedDwellTime >= doorCloseTime && railBlockedDistance(currentIndex, nextStartDistance, 0, vehiclePositions, true, false) < 0) {
 					if (doorCooldown == 0) {
 						railProgress = nextStartDistance;
@@ -459,107 +353,75 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	}
 
 	private void simulateMoving(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, int currentIndex) {
-		// Tracks the distance
 		final double stoppingPoint;
-		// Tracks the speed
 		final double speedTarget;
-		// Tracks the acceleration
 		final int powerLevel;
 
-		if (isClientside) {
-			stoppingPoint = vehicleExtraData.getStoppingPoint();
-			speedTarget = vehicleExtraData.getSpeedTarget();
-			powerLevel = vehicleExtraData.getPowerLevel();
-		} else {
-			lastMovementMillis = data.getCurrentMillis();
-			final double safeStoppingDistance = 0.5 * speed * speed / vehicleExtraData.getDeceleration() * (isCurrentlyManual() ? POWER_LEVEL_RATIO : 1); // when on manual mode, check for blocked rails on the lowest deceleration (B1)
-			final double hardStoppingDistance = 0.5 * speed * speed / (Siding.MAX_ACCELERATION * 2);
+		lastMovementMillis = simulator.getCurrentMillis();
+		final double safeStoppingDistance = 0.5 * speed * speed / vehicleExtraData.getDeceleration() * (isCurrentlyManual() ? POWER_LEVEL_RATIO : 1); // when on manual mode, check for blocked rails on the lowest deceleration (B1)
+		final double hardStoppingDistance = 0.5 * speed * speed / (SidingCommon.MAX_ACCELERATION * 2);
 
-			// Set the stopping point
-			if (transportMode.continuousMovement) {
-				stoppingPoint = Double.MAX_VALUE;
-				if (vehicleExtraData.immutablePath.get(currentIndex).getDwellTime() > 0) {
-					vehicleExtraData.openDoors();
-				} else {
-					vehicleExtraData.closeDoors();
-				}
+		// Set the stopping point
+		if (transportMode.continuousMovement) {
+			stoppingPoint = Double.MAX_VALUE;
+			if (vehicleExtraData.immutablePath.get(currentIndex).getDwellTime() > 0) {
+				vehicleExtraData.openDoors();
 			} else {
-				final double pathStoppingPoint = getPathStoppingPoint();
-				if (stoppingCooldown > 0) {
-					stoppingPoint = Math.min(vehicleExtraData.getStoppingPoint(), pathStoppingPoint);
-				} else {
-					final double railBlockedDistance = railBlockedDistance(currentIndex, railProgress, safeStoppingDistance, vehiclePositions, true, false);
-					if (railBlockedDistance < 0) {
-						stoppingPoint = pathStoppingPoint;
-					} else {
-						// Set the stopping point to the blocked position
-						stoppingPoint = Math.min(railBlockedDistance + railProgress, pathStoppingPoint);
-						stoppingCooldown = 1000;
-					}
-				}
+				vehicleExtraData.closeDoors();
 			}
-
-			// Set the power level and speed target
-			if (stoppingPoint - railProgress < (isCurrentlyManual() ? hardStoppingDistance : safeStoppingDistance)) {
-				// If blocked ahead, slow down (using normal deceleration for automatic and emergency brake for manual)
-				speedTarget = -1;
-				powerLevel = Math.min(vehicleExtraData.getPowerLevel(), isCurrentlyManual() && hardStoppingDistance > 2 ? -MAX_POWER_LEVEL - 1 : -POWER_LEVEL_RATIO);
-				atoOverride = true;
-			} else {
-				if (isCurrentlyManual()) {
-					if (speed > vehicleExtraData.getMaxManualSpeed()) {
-						// Slow down if above the max manual speed
-						speedTarget = vehicleExtraData.getMaxManualSpeed();
-						powerLevel = -POWER_LEVEL_RATIO;
-					} else {
-						powerLevel = vehicleExtraData.getPowerLevel();
-						speedTarget = powerLevel > 0 ? vehicleExtraData.getMaxManualSpeed() : (powerLevel < 0 ? 0 : speed);
-					}
-				} else {
-					final double upcomingSlowerSpeed = Siding.getUpcomingSlowerSpeed(vehicleExtraData.immutablePath, currentIndex, railProgress, speed, vehicleExtraData.getDeceleration());
-					if (upcomingSlowerSpeed >= 0 && upcomingSlowerSpeed < speed) {
-						speedTarget = upcomingSlowerSpeed * deviationSpeedAdjustment;
-						powerLevel = -POWER_LEVEL_RATIO;
-					} else {
-						speedTarget = vehicleExtraData.immutablePath.get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
-						powerLevel = Double.compare(speedTarget, speed) * POWER_LEVEL_RATIO;
-					}
-				}
-			}
-
-			// Sync to the client
-			vehicleExtraData.setStoppingPoint(stoppingPoint);
-			vehicleExtraData.setSpeedTarget(speedTarget);
-			vehicleExtraData.setPowerLevel(powerLevel);
-		}
-
-		// Set speed
-		if (speedTarget < 0) {
-			final double stoppingDistance = stoppingPoint - railProgress;
-			speed = stoppingDistance <= 0 ? Siding.ACCELERATION_DEFAULT : Math.max(speed - (0.5 * speed * speed / stoppingDistance) * millisElapsed, Siding.ACCELERATION_DEFAULT);
 		} else {
-			if (powerLevel > 0) {
-				speed = Math.min(speed + vehicleExtraData.getAcceleration() * powerLevel / POWER_LEVEL_RATIO * millisElapsed, speedTarget);
-			} else if (powerLevel < 0) {
-				speed = Math.max(speed + (powerLevel < -MAX_POWER_LEVEL ? -Siding.MAX_ACCELERATION * 2 : vehicleExtraData.getDeceleration() * powerLevel / POWER_LEVEL_RATIO) * millisElapsed, speedTarget);
+			final double pathStoppingPoint = getPathStoppingPoint();
+			if (stoppingCooldown > 0) {
+				stoppingPoint = Math.min(vehicleExtraData.getStoppingPoint(), pathStoppingPoint);
 			} else {
-				speed = speedTarget;
+				final double railBlockedDistance = railBlockedDistance(currentIndex, railProgress, safeStoppingDistance, vehiclePositions, true, false);
+				if (railBlockedDistance < 0) {
+					stoppingPoint = pathStoppingPoint;
+				} else {
+					// Set the stopping point to the blocked position
+					stoppingPoint = Math.min(railBlockedDistance + railProgress, pathStoppingPoint);
+					stoppingCooldown = 1000;
+				}
 			}
 		}
 
-		// Set rail progress
-		railProgress += speed * millisElapsed;
-		if (railProgress >= stoppingPoint) {
-			railProgress = stoppingPoint;
-			speed = 0;
-			vehicleExtraData.setSpeedTarget(0);
+		// Set the power level and speed target
+		if (stoppingPoint - railProgress < (isCurrentlyManual() ? hardStoppingDistance : safeStoppingDistance)) {
+			// If blocked ahead, slow down (using normal deceleration for automatic and emergency brake for manual)
+			speedTarget = -1;
+			powerLevel = Math.min(vehicleExtraData.getPowerLevel(), isCurrentlyManual() && hardStoppingDistance > 2 ? -MAX_POWER_LEVEL - 1 : -POWER_LEVEL_RATIO);
+			atoOverride = true;
+		} else {
+			if (isCurrentlyManual()) {
+				if (speed > vehicleExtraData.getMaxManualSpeed()) {
+					// Slow down if above the max manual speed
+					speedTarget = vehicleExtraData.getMaxManualSpeed();
+					powerLevel = -POWER_LEVEL_RATIO;
+				} else {
+					powerLevel = vehicleExtraData.getPowerLevel();
+					speedTarget = powerLevel > 0 ? vehicleExtraData.getMaxManualSpeed() : (powerLevel < 0 ? 0 : speed);
+				}
+			} else {
+				final double upcomingSlowerSpeed = Siding.getUpcomingSlowerSpeed(vehicleExtraData.immutablePath, currentIndex, railProgress, speed, vehicleExtraData.getDeceleration());
+				if (upcomingSlowerSpeed >= 0 && upcomingSlowerSpeed < speed) {
+					speedTarget = upcomingSlowerSpeed * deviationSpeedAdjustment;
+					powerLevel = -POWER_LEVEL_RATIO;
+				} else {
+					speedTarget = vehicleExtraData.immutablePath.get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
+					powerLevel = Double.compare(speedTarget, speed) * POWER_LEVEL_RATIO;
+				}
+			}
+		}
+
+		// Sync to the client
+		vehicleExtraData.setStoppingPoint(stoppingPoint);
+		vehicleExtraData.setSpeedTarget(speedTarget);
+		vehicleExtraData.setPowerLevel(powerLevel);
+
+		if (advanceMotion(millisElapsed)) {
 			updateDeviation();
-			if (!isClientside) {
-				atoOverride = false;
-				vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
-			}
-		} else if (vehicleExtraData.getRepeatIndex2() > 0 && railProgress >= vehicleExtraData.getTotalDistance()) {
-			railProgress = vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance() + railProgress - vehicleExtraData.getTotalDistance();
+			atoOverride = false;
+			vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
 		}
 	}
 
@@ -590,9 +452,6 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	}
 
 	private boolean isCurrentlyManual() {
-		if (isClientside) {
-			log.warn("Vehicle#isCurrentlyManual should only be called on the server side!");
-		}
 		return !atoOverride && manualCooldown > 0;
 	}
 
@@ -664,20 +523,21 @@ public class Vehicle extends VehicleSchema implements Utilities {
 		}
 
 		if (siding != null) {
-			if (siding.area != null && data instanceof final Simulator simulator) {
+			if (siding.getArea() != null) {
+				// Snapshot this step before updating the platform info, rider list and manual status.
 				final boolean needsUpdate = vehicleExtraData.checkForUpdate();
 				// TODO for continuous movement, maybe only send the path once rather than sending the entire path for each vehicle
 				final int pathUpdateIndex = transportMode.continuousMovement ? 0 : Math.max(0, index + 1);
 				simulator.clients.forEach(client -> {
 					final Position position = client.getPosition();
 					final double updateRadius = client.getUpdateRadius();
-					if ((minMaxPositions[0] == null || minMaxPositions[1] == null) ? siding.area.inArea(position, updateRadius) : Utilities.isBetween(position, minMaxPositions[0], minMaxPositions[1], updateRadius) || !closeToDepot() && vehicleExtraData.hasRidingEntity(client.uuid)) {
+					if ((minMaxPositions[0] == null || minMaxPositions[1] == null) ? siding.getArea().inArea(position, updateRadius) : Utilities.isBetween(position, minMaxPositions[0], minMaxPositions[1], updateRadius) || !closeToDepot() && vehicleExtraData.hasRidingEntity(client.uuid)) {
 						client.update(this, needsUpdate, pathUpdateIndex);
 					}
 				});
 			}
 
-			vehicleExtraData.setRoutePlatformInfo(siding.area, currentIndex);
+			vehicleExtraData.setRoutePlatformInfo(siding.getArea(), currentIndex);
 		}
 	}
 
@@ -757,51 +617,12 @@ public class Vehicle extends VehicleSchema implements Utilities {
 	}
 
 	private void updateDeviation() {
-		deviation = transportMode.continuousMovement || siding == null ? 0 : Utilities.circularDifference(data.getCurrentMillis() - sidingDepartureTime, getTimeAlongRoute(railProgress), siding.getRepeatInterval(MILLIS_PER_DAY));
-	}
-
-	@Nullable
-	private PositionAndTiltAngle getPositionAndTiltAngle(double value, DoubleArrayList overrideY) {
-		final PathData pathData = Utilities.getElement(vehicleExtraData.immutablePath, Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, value));
-		if (pathData == null) {
-			return null;
-		} else {
-			final PositionAndTiltAngle positionAndTiltAngle = pathData.getPositionAndTiltAngle(data, value - pathData.getStartDistance());
-			if (transportMode == TransportMode.AIRPLANE && pathData.getSpeedLimitKilometersPerHour() == SidingPathFinder.AIRPLANE_SPEED && pathData.isDescending()) {
-				if (overrideY.isEmpty()) {
-					overrideY.add(positionAndTiltAngle.position.y());
-					return positionAndTiltAngle;
-				} else {
-					return new PositionAndTiltAngle(new Vector(positionAndTiltAngle.position.x(), overrideY.getDouble(0), positionAndTiltAngle.position.z()), positionAndTiltAngle.tiltAngle);
-				}
-			} else {
-				return positionAndTiltAngle;
-			}
-		}
-	}
-
-	private BogiePosition getBogiePositions(double value, DoubleArrayList overrideY) {
-		final double lowerBound = railProgress - vehicleExtraData.getTotalVehicleLength();
-		final double clampedValue = Utilities.clampSafe(value, lowerBound, railProgress);
-		final double value1;
-		final double value2;
-		final double clamp = Utilities.clampSafe(Math.min(Math.abs(clampedValue - lowerBound), Math.abs(clampedValue - railProgress)), 0.1, 1);
-		value1 = Utilities.clampSafe(clampedValue + (reversed ? -clamp : clamp), lowerBound, railProgress - 0.001);
-		value2 = Utilities.clampSafe(clampedValue - (reversed ? -clamp : clamp), lowerBound, railProgress - 0.001);
-		final PositionAndTiltAngle positionAndTiltAngle1 = getPositionAndTiltAngle(value1, overrideY);
-		final PositionAndTiltAngle positionAndTiltAngle2 = getPositionAndTiltAngle(value2, overrideY);
-		return positionAndTiltAngle1 == null || positionAndTiltAngle2 == null ? new BogiePosition(new PositionAndTiltAngle(new Vector(value1, 0, 0), 0), new PositionAndTiltAngle(new Vector(value2, 0, 0), 0)) : new BogiePosition(positionAndTiltAngle1, positionAndTiltAngle2);
+		deviation = transportMode.continuousMovement || siding == null ? 0 : Utilities.circularDifference(simulator.getCurrentMillis() - sidingDepartureTime, getTimeAlongRoute(railProgress), siding.getRepeatInterval(MILLIS_PER_DAY));
 	}
 
 	private static DoubleDoubleImmutablePair getBlockedBounds(PathData pathData, double lowerRailProgress, double upperRailProgress) {
 		final double distanceFromStart = Utilities.clampSafe(lowerRailProgress, pathData.getStartDistance(), pathData.getEndDistance()) - pathData.getStartDistance();
 		final double distanceToEnd = pathData.getEndDistance() - Utilities.clampSafe(upperRailProgress, pathData.getStartDistance(), pathData.getEndDistance());
 		return new DoubleDoubleImmutablePair(pathData.reversePositions ? distanceToEnd : distanceFromStart, pathData.getEndDistance() - pathData.getStartDistance() - (pathData.reversePositions ? distanceFromStart : distanceToEnd));
-	}
-
-	public record BogiePosition(PositionAndTiltAngle positionAndTiltAngle1, PositionAndTiltAngle positionAndTiltAngle2) {
-	}
-
-	public record PositionAndTiltAngle(Vector position, double tiltAngle) {
 	}
 }

@@ -5,7 +5,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mtr.core.Main;
 import org.mtr.core.data.AreaBase;
-import org.mtr.core.data.SavedRailBase;
 import org.mtr.core.tool.Utilities;
 
 import java.awt.*;
@@ -40,7 +39,7 @@ public interface UpdateWebMap {
 		}
 	}
 
-	static <T extends AreaBase<T, U>, U extends SavedRailBase<U, T>> void iterateAreas(ObjectArraySet<T> areas, AreaCallback areaCallback) {
+	static <T extends AreaBase> void iterateAreas(ObjectArraySet<T> areas, AreaCallback areaCallback) {
 		areas.forEach(area -> {
 			final double x1 = area.getMinX();
 			final double z1 = area.getMinZ();

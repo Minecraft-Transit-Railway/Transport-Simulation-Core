@@ -8,11 +8,13 @@ import it.unimi.dsi.fastutil.longs.LongConsumer;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.objects.*;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.RailSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
+
+import java.io.IOException;
 
 /**
  * One physical track segment in the world &mdash; the building block every {@link Vehicle}
@@ -50,6 +52,23 @@ public final class Rail extends RailSchema {
 	private final boolean reversePositions;
 
 	private static final int MANUAL_BLOCK_DURATION = 1000;
+
+	{
+		reversePositions = position1.compareTo(position2) > 0;
+		railMath = reversePositions ? new RailMath(
+			position2, angle2,
+			position1, angle1,
+			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
+			tiltAngleDegrees2, tiltAngleDistance2a, tiltAngleDegrees2a, tiltAngleDegrees2b, tiltAngleDistance2b, tiltAngleDegreesMiddle, tiltAngleDistance1b, tiltAngleDegrees1b, tiltAngleDegrees1a, tiltAngleDistance1a, tiltAngleDegrees1
+		) : new RailMath(
+			position1, angle1,
+			position2, angle2,
+			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
+			tiltAngleDegrees1, tiltAngleDistance1a, tiltAngleDegrees1a, tiltAngleDegrees1b, tiltAngleDistance1b, tiltAngleDegreesMiddle, tiltAngleDistance2b, tiltAngleDegrees2b, tiltAngleDegrees2a, tiltAngleDistance2a, tiltAngleDegrees2
+		);
+		speedLimit1MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit1);
+		speedLimit2MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit2);
+	}
 
 	public static Rail newRail(Position position1, Angle angle1, Position position2, Angle angle2, Shape shape, double verticalRadius, long tiltPoints, double tiltAngleDegrees1, double tiltAngleDistance1a, double tiltAngleDegrees1a, double tiltAngleDegrees1b, double tiltAngleDistance1b, double tiltAngleDegreesMiddle, double tiltAngleDistance2b, double tiltAngleDegrees2b, double tiltAngleDegrees2a, double tiltAngleDistance2a, double tiltAngleDegrees2, ObjectArrayList<String> styles, long speedLimit1, long speedLimit2, boolean isPlatform, boolean isSiding, boolean canAccelerate, boolean canConnectRemotely, boolean canHaveSignal, TransportMode transportMode) {
 		return new Rail(
@@ -143,41 +162,27 @@ public final class Rail extends RailSchema {
 			speedLimit1, speedLimit2,
 			isPlatform, isSiding, canAccelerate, canTurnBack, canConnectRemotely, canHaveSignal, transportMode
 		);
-		reversePositions = position1.compareTo(position2) > 0;
-		railMath = reversePositions ? new RailMath(
-			position2, angle2,
-			position1, angle1,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees2, tiltAngleDistance2a, tiltAngleDegrees2a, tiltAngleDegrees2b, tiltAngleDistance2b, tiltAngleDegreesMiddle, tiltAngleDistance1b, tiltAngleDegrees1b, tiltAngleDegrees1a, tiltAngleDistance1a, tiltAngleDegrees1
-		) : new RailMath(
-			position1, angle1,
-			position2, angle2,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees1, tiltAngleDistance1a, tiltAngleDegrees1a, tiltAngleDegrees1b, tiltAngleDistance1b, tiltAngleDegreesMiddle, tiltAngleDistance2b, tiltAngleDegrees2b, tiltAngleDegrees2a, tiltAngleDistance2a, tiltAngleDegrees2
-		);
-		speedLimit1MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit1);
-		speedLimit2MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit2);
 		this.styles.addAll(styles);
 		stylesMigratedLegacy = true;
 	}
 
-	public Rail(ReaderBase readerBase) {
-		super(readerBase);
-		reversePositions = position1.compareTo(position2) > 0;
-		railMath = reversePositions ? new RailMath(
-			position2, angle2,
-			position1, angle1,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees2, tiltAngleDistance2a, tiltAngleDegrees2a, tiltAngleDegrees2b, tiltAngleDistance2b, tiltAngleDegreesMiddle, tiltAngleDistance1b, tiltAngleDegrees1b, tiltAngleDegrees1a, tiltAngleDistance1a, tiltAngleDegrees1
-		) : new RailMath(
-			position1, angle1,
-			position2, angle2,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees1, tiltAngleDistance1a, tiltAngleDegrees1a, tiltAngleDegrees1b, tiltAngleDistance1b, tiltAngleDegreesMiddle, tiltAngleDistance2b, tiltAngleDegrees2b, tiltAngleDegrees2a, tiltAngleDistance2a, tiltAngleDegrees2
+	public Rail(Request request) {
+		this(
+			request.position1(), request.angle1(), request.position2(), request.angle2(),
+			request.shape(), request.verticalRadius(), request.tiltPoints(),
+			request.tiltAngleDegrees1(), request.tiltAngleDistance1a(), request.tiltAngleDegrees1a(), request.tiltAngleDegrees1b(), request.tiltAngleDistance1b(),
+			request.tiltAngleDegreesMiddle(), request.tiltAngleDistance2b(), request.tiltAngleDegrees2b(), request.tiltAngleDegrees2a(), request.tiltAngleDistance2a(), request.tiltAngleDegrees2(),
+			request.styles(), request.speedLimit1(), request.speedLimit2(),
+			request.isPlatform(), request.isSiding(), request.canAccelerate(), request.canTurnBack(), request.canConnectRemotely(), request.canHaveSignal(), request.transportMode()
 		);
-		speedLimit1MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit1);
-		speedLimit2MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit2);
-		updateData(readerBase);
+	}
+
+	public Rail(Fields fields) {
+		super(fields);
+	}
+
+	public Rail(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	/**
@@ -380,7 +385,7 @@ public final class Rail extends RailSchema {
 	/**
 	 * If a rail is a platform or siding, check to see if the corresponding platform or siding exists. Otherwise, create it. Look for connecting rails and update their tilt angles.
 	 */
-	public void checkOrCreateSavedRailAndUpdateTiltAngles(Data data, ObjectArrayList<Platform> platformsToAdd, ObjectArrayList<Siding> sidingsToAdd, ObjectArrayList<Rail> railsToUpdate) {
+	public void checkOrCreateSavedRailAndUpdateTiltAngles(Simulator data, ObjectArrayList<Platform> platformsToAdd, ObjectArrayList<? super Siding> sidingsToAdd, ObjectArrayList<Rail> railsToUpdate) {
 		if (isPlatform && data.platforms.stream().noneMatch(platform -> platform.containsPos(position1) && platform.containsPos(position2))) {
 			final Platform platform = new Platform(position1, position2, transportMode, data);
 			data.platforms.add(platform);
@@ -407,6 +412,17 @@ public final class Rail extends RailSchema {
 		return returnSet;
 	}
 
+	/** Publish both indexes immediately so later edits in the same batch see the replacement. */
+	public void replace(Data data) {
+		final Rail previous = data.railIdMap.put(getHexId(), this);
+		if (previous != null && previous != this) {
+			copySignalColors(previous);
+			data.rails.remove(previous);
+		}
+		data.rails.add(this);
+		writePositionsToRailCache(data.positionsToRail);
+	}
+
 	public void copySignalColors(Rail rail) {
 		signalColors.clear();
 		signalColors.addAll(rail.signalColors);
@@ -428,16 +444,6 @@ public final class Rail extends RailSchema {
 				signalColors.removeIf(signalModification.getSignalColorsRemove()::contains);
 			}
 			signalModification.getSignalColorsAdd().forEach(signalColors::add);
-		}
-	}
-
-	/**
-	 * If the rail hasn't been migrated yet, add the default style (to prevent it from not rendering)
-	 */
-	public void checkMigrationStatus() {
-		if (!stylesMigratedLegacy && styles.isEmpty()) {
-			styles.add("default");
-			stylesMigratedLegacy = true;
 		}
 	}
 
@@ -522,8 +528,7 @@ public final class Rail extends RailSchema {
 		rails.forEach(rail -> {
 			final Rail updatedRail = getUpdatedRailTiltAngles(rail, hexId, position, angle, tiltAngleDegrees);
 			if (updatedRail != null) {
-				data.rails.remove(rail);
-				data.rails.add(updatedRail);
+				updatedRail.replace(data);
 				railsToUpdate.add(updatedRail);
 			}
 		});

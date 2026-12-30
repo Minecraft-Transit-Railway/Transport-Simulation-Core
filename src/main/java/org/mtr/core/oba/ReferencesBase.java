@@ -3,7 +3,6 @@ package org.mtr.core.oba;
 import com.google.gson.JsonObject;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.generated.oba.ReferencesBaseSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 
 public abstract class ReferencesBase extends ReferencesBaseSchema {
@@ -12,9 +11,8 @@ public abstract class ReferencesBase extends ReferencesBaseSchema {
 		super(references);
 	}
 
-	protected ReferencesBase(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	protected ReferencesBase(Fields fields) {
+		super(fields);
 	}
 
 	public final void addRoute(int routeColor) {

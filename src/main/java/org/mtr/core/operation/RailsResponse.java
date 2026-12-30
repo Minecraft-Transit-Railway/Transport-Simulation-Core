@@ -1,9 +1,11 @@
 package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Rail;
 import org.mtr.core.generated.operation.RailsResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public final class RailsResponse extends RailsResponseSchema {
 
@@ -11,9 +13,12 @@ public final class RailsResponse extends RailsResponseSchema {
 		super();
 	}
 
-	public RailsResponse(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public RailsResponse(Fields fields) {
+		super(fields);
+	}
+
+	public RailsResponse(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public ObjectImmutableList<Rail> getRails() {

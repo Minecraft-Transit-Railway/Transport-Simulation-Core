@@ -1,35 +1,35 @@
 package org.mtr.core.oba;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generated.oba.ListElementSchema;
-import org.mtr.core.serializer.SerializedDataBase;
-import org.mtr.core.serializer.WriterBase;
 import org.mtr.core.simulation.Simulator;
-import org.mtr.core.tool.Utilities;
 
-public final class ListElement<T extends SerializedDataBase> extends ListElementSchema {
+import java.util.function.Function;
+
+public final class ListElement<T> extends ListElementSchema {
 
 	private final ObjectArrayList<T> list = new ObjectArrayList<>();
 	private final boolean includeReferences;
+	private final Function<T, JsonObject> encode;
 
 	public static final int MAX_ENTRIES = 100;
 
-	private ListElement(boolean includeReferences) {
+	private ListElement(boolean includeReferences, Function<T, JsonObject> encode) {
 		super(false, new References());
 		this.includeReferences = includeReferences;
-	}
-
-	@Override
-	public void serializeData(WriterBase writerBase) {
-		super.serializeData(writerBase);
-		writerBase.writeDataset(list, "list");
+		this.encode = encode;
 	}
 
 	@Override
 	public JsonObject toJson(Simulator simulator) {
 		references.build(simulator);
-		return Utilities.getJsonObjectFromData(this);
+		final JsonObject result = encodeJson();
+		final JsonArray entries = new JsonArray();
+		list.forEach(entry -> entries.add(encode.apply(entry)));
+		result.add("list", entries);
+		return result;
 	}
 
 	@Override
@@ -47,8 +47,8 @@ public final class ListElement<T extends SerializedDataBase> extends ListElement
 		}
 	}
 
-	public static <T extends SerializedDataBase> ListElement<T> create(boolean includeReferences, Agency agency) {
-		final ListElement<T> listElement = new ListElement<>(includeReferences);
+	public static <T> ListElement<T> create(boolean includeReferences, Agency agency, Function<T, JsonObject> encode) {
+		final ListElement<T> listElement = new ListElement<>(includeReferences, encode);
 		if (includeReferences) {
 			listElement.references.addAgency(agency);
 		}

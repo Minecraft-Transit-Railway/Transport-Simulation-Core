@@ -5,11 +5,10 @@ import it.unimi.dsi.fastutil.longs.LongAVLTreeSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
 import org.mtr.core.generated.data.ClientSchema;
+import org.mtr.core.generated.data.VehicleCommonSchema;
 import org.mtr.core.operation.DynamicDataResponse;
 import org.mtr.core.operation.PlayerPresentResponse;
 import org.mtr.core.operation.VehicleUpdate;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.core.serializer.SerializedDataBase;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.simulation.Simulator;
 
@@ -28,7 +27,7 @@ public class Client extends ClientSchema {
 
 	private final LongAVLTreeSet existingLiftIds = new LongAVLTreeSet();
 	private final LongAVLTreeSet keepLiftIds = new LongAVLTreeSet();
-	private final Long2ObjectAVLTreeMap<Lift> liftUpdates = new Long2ObjectAVLTreeMap<>();
+	private final Long2ObjectAVLTreeMap<Lift.Fields> liftUpdates = new Long2ObjectAVLTreeMap<>();
 
 	private final ObjectAVLTreeSet<String> existingRailIds = new ObjectAVLTreeSet<>();
 	private final ObjectAVLTreeSet<String> keepRailIds = new ObjectAVLTreeSet<>();
@@ -36,7 +35,7 @@ public class Client extends ClientSchema {
 
 	private final LongAVLTreeSet existingPassengerIds = new LongAVLTreeSet();
 	private final LongAVLTreeSet keepPassengerIds = new LongAVLTreeSet();
-	private final Long2ObjectAVLTreeMap<Passenger> passengerUpdates = new Long2ObjectAVLTreeMap<>();
+	private final Long2ObjectAVLTreeMap<Passenger.Fields> passengerUpdates = new Long2ObjectAVLTreeMap<>();
 
 	/**
 	 * Create a new client with the given unique identifier.
@@ -51,15 +50,9 @@ public class Client extends ClientSchema {
 	/**
 	 * Deserialisation constructor used by the wire / on-disk layer.
 	 */
-	public Client(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public Client(Fields fields) {
+		super(fields);
 		uuid = UUID.fromString(clientId);
-	}
-
-	@Override
-	protected Position getDefaultPosition() {
-		return new Position(0, 0, 0);
 	}
 
 	public Position getPosition() {
@@ -84,7 +77,7 @@ public class Client extends ClientSchema {
 	 * server-to-client message queue.
 	 */
 	public void sendUpdates(Simulator simulator) {
-		final DynamicDataResponse dynamicDataResponse = new DynamicDataResponse(uuid, simulator);
+		final DynamicDataResponse dynamicDataResponse = new DynamicDataResponse(uuid);
 		final boolean hasUpdate1 = process(vehicleUpdates, existingVehicleIds, keepVehicleIds, dynamicDataResponse::addVehicleToUpdate, dynamicDataResponse::addVehicleToKeep);
 		final boolean hasUpdate2 = process(liftUpdates, existingLiftIds, keepLiftIds, dynamicDataResponse::addLiftToUpdate, dynamicDataResponse::addLiftToKeep);
 		final boolean hasUpdate3 = process(signalBlockUpdates, existingRailIds, keepRailIds, dynamicDataResponse::addSignalBlockUpdate, railId -> {
@@ -108,7 +101,7 @@ public class Client extends ClientSchema {
 	public void update(Vehicle vehicle, boolean needsUpdate, int pathUpdateIndex) {
 		final long vehicleId = vehicle.getId();
 		if (needsUpdate || !existingVehicleIds.contains(vehicleId)) {
-			vehicleUpdates.put(vehicleId, new VehicleUpdate(vehicle, vehicle.vehicleExtraData.copy(pathUpdateIndex)));
+			vehicleUpdates.put(vehicleId, new VehicleUpdate(new VehicleCommonSchema.Fields(vehicle), vehicle.getVehicleExtraData().copy(pathUpdateIndex)));
 			keepVehicleIds.remove(vehicleId);
 		} else if (!vehicleUpdates.containsKey(vehicleId)) {
 			keepVehicleIds.add(vehicleId);
@@ -124,7 +117,7 @@ public class Client extends ClientSchema {
 	public void update(Lift lift, boolean needsUpdate) {
 		final long liftId = lift.getId();
 		if (needsUpdate || !existingLiftIds.contains(liftId)) {
-			liftUpdates.put(liftId, lift);
+			liftUpdates.put(liftId, lift.snapshot());
 			keepLiftIds.remove(liftId);
 		} else if (!liftUpdates.containsKey(liftId)) {
 			keepLiftIds.add(liftId);
@@ -158,14 +151,14 @@ public class Client extends ClientSchema {
 	public void update(Passenger passenger, boolean needsUpdate) {
 		final long passengerId = passenger.getId();
 		if (needsUpdate || !existingPassengerIds.contains(passengerId)) {
-			passengerUpdates.put(passengerId, passenger);
+			passengerUpdates.put(passengerId, passenger.snapshot());
 			keepPassengerIds.remove(passengerId);
 		} else if (!passengerUpdates.containsKey(passengerId)) {
 			keepPassengerIds.add(passengerId);
 		}
 	}
 
-	private static <T, U extends SerializedDataBase> boolean process(Map<T, U> dataUpdates, Set<T> existingIds, Set<T> keepIds, Consumer<U> addDataToUpdate, Consumer<T> addDataToKeep) {
+	private static <T, U> boolean process(Map<T, U> dataUpdates, Set<T> existingIds, Set<T> keepIds, Consumer<U> addDataToUpdate, Consumer<T> addDataToKeep) {
 		dataUpdates.forEach((id, data) -> {
 			addDataToUpdate.accept(data);
 			existingIds.remove(id);

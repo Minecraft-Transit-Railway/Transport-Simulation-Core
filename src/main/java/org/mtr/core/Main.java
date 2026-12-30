@@ -1,6 +1,5 @@
 package org.mtr.core;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import lombok.extern.log4j.Log4j2;
 import org.eclipse.jetty.servlet.ServletHolder;
@@ -84,8 +83,8 @@ public class Main {
 			commandLine.usage(System.out);
 			log.error("Failed to parse arguments: {}", e.getMessage(), e);
 		} catch (Exception e) {
-			commandLine.usage(System.out);
 			log.error("Failed to start simulation", e);
+			System.exit(1);
 		}
 	}
 
@@ -101,14 +100,8 @@ public class Main {
 	 * @param dimensions               one or more dimension identifiers to load
 	 */
 	public Main(Path rootPath, int webserverPort, boolean threadedSimulation, boolean threadedFileLoading, @Nullable Consumer<Webserver> additionalWebserverSetup, String... dimensions) {
-		final ObjectArrayList<Simulator> tempSimulators = new ObjectArrayList<>();
-
 		log.info("Loading files...");
-		for (final String dimension : dimensions) {
-			tempSimulators.add(new Simulator(dimension, dimensions, rootPath, threadedFileLoading));
-		}
-
-		simulators = new ObjectImmutableList<>(tempSimulators);
+		simulators = Simulator.loadAll(rootPath, dimensions, threadedFileLoading);
 
 		if (webserverPort > 0) {
 			webserver = new Webserver(webserverPort);
@@ -143,11 +136,14 @@ public class Main {
 
 	/**
 	 * Forward a client-to-server message into one or all simulators.
+	 * A single recipient takes ownership of mutable input. Broadcasts share one payload and
+	 * callback between simulator threads. The payload must stay read-only, including its nested
+	 * values, and the callback must support a call from each recipient.
 	 *
 	 * @param worldIndex  0-based dimension index, or {@code null} to broadcast to every simulator
 	 * @param queueObject opaque message payload, dispatched onto the target simulator's thread
 	 */
-	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject queueObject) {
+	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject<?> queueObject) {
 		if (worldIndex == null) {
 			simulators.forEach(simulator -> simulator.sendMessageC2S(queueObject));
 		} else if (worldIndex >= 0 && worldIndex < simulators.size()) {
@@ -161,7 +157,7 @@ public class Main {
 	 * @param worldIndex 0-based dimension index; out-of-range values are silently ignored
 	 * @param callback   invoked once per drained message
 	 */
-	public void processMessagesS2C(int worldIndex, Consumer<QueueObject> callback) {
+	public void processMessagesS2C(int worldIndex, Consumer<QueueObject<?>> callback) {
 		if (worldIndex >= 0 && worldIndex < simulators.size()) {
 			simulators.get(worldIndex).processMessagesS2C(callback);
 		}

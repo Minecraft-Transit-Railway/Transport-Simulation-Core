@@ -4,7 +4,6 @@ import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.Platform;
 import org.mtr.core.data.Trip;
 import org.mtr.core.generated.oba.ArrivalAndDepartureSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 
 public final class ArrivalAndDeparture extends ArrivalAndDepartureSchema implements Comparable<ArrivalAndDeparture> {
@@ -70,25 +69,6 @@ public final class ArrivalAndDeparture extends ArrivalAndDepartureSchema impleme
 		this.tripStatus = tripStatus;
 	}
 
-	/**
-	 * Reconstruct an arrival / departure from its serialised form.
-	 *
-	 * @param readerBase the source of the serialised representation
-	 */
-	public ArrivalAndDeparture(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
-	}
-
-	@Override
-	protected @Nullable Frequency getDefaultFrequency() {
-		return null;
-	}
-
-	@Override
-	protected @Nullable TripStatus getDefaultTripStatus() {
-		return null;
-	}
 
 	@Override
 	public int compareTo(ArrivalAndDeparture arrivalAndDeparture) {

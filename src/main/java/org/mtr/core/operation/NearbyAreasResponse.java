@@ -1,49 +1,40 @@
 package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.*;
 import org.mtr.core.generated.operation.NearbyAreasResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
 
+import java.io.IOException;
 
 public final class NearbyAreasResponse extends NearbyAreasResponseSchema {
 
-	private final Data data;
 
-	NearbyAreasResponse(Data data) {
+	NearbyAreasResponse() {
 		super();
-		this.data = data;
 	}
 
-	public NearbyAreasResponse(ReaderBase readerBase, Data data) {
-		super(readerBase);
-		this.data = data;
-		updateData(readerBase);
+	public NearbyAreasResponse(Fields fields) {
+		super(fields);
 	}
 
-	@Override
-	protected Data depotsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data stationsDataParameter() {
-		return data;
+	public NearbyAreasResponse(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
 	}
 
 	public ObjectImmutableList<Station> getStations() {
 		return new ObjectImmutableList<>(stations);
 	}
 
-	public ObjectImmutableList<Depot> getDepots() {
+	public ObjectImmutableList<DepotCommon> getDepots() {
 		return new ObjectImmutableList<>(depots);
 	}
 
-	<T extends AreaBase<T, U>, U extends SavedRailBase<U, T>> void add(T area) {
+	void add(AreaBase area) {
 		if (area instanceof Station) {
 			stations.add((Station) area);
-		} else if (area instanceof Depot) {
-			depots.add((Depot) area);
+		} else if (area instanceof DepotCommon) {
+			depots.add((DepotCommon) area);
 		}
 	}
 }
