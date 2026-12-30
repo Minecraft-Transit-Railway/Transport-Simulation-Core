@@ -363,15 +363,61 @@ final class DepotSignalRefreshTest {
 		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
 	}
 
+	private Depot moveSecondSidingToNewDepot() {
+		final Depot other = new Depot(TRAIN, simulator);
+		other.setUseRealTime(true);
+		other.getRouteIds().addAll(depot.getRouteIds());
+		other.writeRouteCache(simulator.routeIdMap);
+		assertTrue(depot.savedRails.remove(second));
+		other.savedRails.add(second);
+		((SidingCommon) second).bindArea(other);
+		return other;
+	}
+
+	@Test
+	void aPartialRefreshKeepsTheOtherDepotsUnsplitRouteUntilBothRefresh() throws Exception {
+		final Depot other = moveSecondSidingToNewDepot();
+		other.setUsePathBasedSignaling(true);
+		final SignalLocation end = new SignalLocation(node(380, 0), Angle.E);
+		simulator.pathSignals.set(end, false);
+		simulator.pathSignals.remove(EXIT);
+		Depot.generateDepots(simulator, ObjectArrayList.of(depot, other));
+		for (int i = 0; i < 20; i++) other.tick();
+		finishMainRoute();
+		final var original = finish(first);
+		finish(second);
+		assertTrue(original.routes().blocks().stream().anyMatch(block ->
+				ENTRANCE.equals(block.endpoints().entrance()) && end.equals(block.endpoints().exit())));
+
+		first.startGeneratingDepartures();
+		assertTrue(first.addDeparture(1050));
+		((Data) simulator).setCurrentMillis(1000);
+		final var train = parkedTrain();
+		((Data) simulator).setCurrentMillis(1050);
+		first.simulateVehicles(50, trainPositionFrames(simulator));
+		final var authority = simulator.trainSignaling.authorityFor(train);
+		assertNotNull(authority);
+
+		simulator.pathSignals.set(EXIT, true);
+		Depot.generateDepots(simulator, ObjectArrayList.of(other));
+		for (int i = 0; i < 20; i++) other.tick();
+		assertNull(second.getSignalingPlan());
+		assertSharedSection(finish(second), true);
+		assertSame(original, first.getSignalingPlan());
+		assertSame(authority, simulator.trainSignaling.authorityFor(train));
+
+		Depot.generateDepots(simulator, ObjectArrayList.of(depot, other));
+		simulator.pathSignals.remove(EXIT); // Neither pending search should see this edit.
+		for (int i = 0; i < 20; i++) other.tick();
+		finishMainRoute();
+		assertNull(simulator.trainSignaling.authorityFor(train));
+		assertSharedSection(finish(first), true);
+		assertSharedSection(finish(second), true);
+	}
+
 	@Test
 	void oneRequestCanRefreshTwoDepotsOnTheSameMainRouteInDifferentModes() {
-		final Depot simple = new Depot(TRAIN, simulator);
-		simple.setUseRealTime(true);
-		simple.getRouteIds().addAll(depot.getRouteIds());
-		simple.writeRouteCache(simulator.routeIdMap);
-		assertTrue(depot.savedRails.remove(second));
-		simple.savedRails.add(second);
-		((SidingCommon) second).bindArea(simple);
+		final Depot simple = moveSecondSidingToNewDepot();
 
 		Depot.generateDepots(simulator, ObjectArrayList.of(simple, depot));
 		simple.setUsePathBasedSignaling(true);

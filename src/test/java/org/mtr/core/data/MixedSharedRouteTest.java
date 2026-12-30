@@ -277,9 +277,23 @@ final class MixedSharedRouteTest {
 			assertFalse(later.followerApproach.hasSimpleReservation());
 			assertTrue(later.simple.getVehicleExtraData().getDoorMultiplier() > 0);
 			later.advanceTo(1060);
-			assertTrue(later.followerApproach.hasSimpleReservation());
+			// The approach itself has cleared, but its exit is still protected by the PBS train.
 			assertFalse(later.simpleApproach.isPathProtected());
 			assertTrue(later.common.isPathProtected());
+			assertFalse(later.followerApproach.hasSimpleReservation());
+			assertEquals(130, readVehicleNumber(later.simple, "railProgress"));
+			assertTrue(later.simple.getVehicleExtraData().getDoorMultiplier() > 0);
+			while (later.step < 1600 && later.common.isPathProtected()) {
+				assertFalse(later.followerApproach.hasSimpleReservation());
+				later.tick();
+			}
+			assertFalse(later.common.isPathProtected());
+			final int cleared = later.step;
+			while (later.step < 1600 && !later.followerApproach.hasSimpleReservation()) later.tick();
+			assertTrue(later.followerApproach.hasSimpleReservation());
+			assertEquals(cleared + 1, later.step);
+			later.advanceTo(1700);
+			assertTrue(later.head(later.simple) > 300);
 		}
 	}
 

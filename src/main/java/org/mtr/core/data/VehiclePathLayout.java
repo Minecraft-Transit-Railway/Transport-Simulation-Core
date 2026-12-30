@@ -31,9 +31,10 @@ record VehiclePathLayout(ObjectImmutableList<PathData> path, int repeatStartInde
 
 	// A short turnback can put part of the train on another branch. TSC reverses
 	// on the first rail and places the whole body along the outgoing path.
-	boolean isSupportedTurnback(int firstReturnIndex) {
-		return repeatEndIndex == 0 && firstReturnIndex > 0 && firstReturnIndex < path.size() &&
-				path.get(firstReturnIndex - 1).isOppositeRail(path.get(firstReturnIndex));
+	boolean isSupportedTurnback(long firstReturnOrdinal) {
+		// At the first rail of a lap the incoming rail can be either the feeder or the end of the circuit.
+		return firstReturnOrdinal > 0 && (repeatEndIndex > 0 || firstReturnOrdinal < path.size()) &&
+				path.get(pathIndex(firstReturnOrdinal - 1)).isOppositeRail(path.get(pathIndex(firstReturnOrdinal)));
 	}
 
 	int railsPerLap() {

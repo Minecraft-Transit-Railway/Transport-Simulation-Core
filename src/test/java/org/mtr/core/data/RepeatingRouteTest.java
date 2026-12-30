@@ -1,6 +1,7 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -455,5 +456,87 @@ final class RepeatingRouteTest {
 		for (int i = 0; i < 1800; i++) line.tick();
 		assertTrue(line.authority(first).grantedThrough() > firstGrant);
 		assertTrue(line.authority(second).grantedThrough() > secondGrant);
+	}
+
+	@Test void simpleExitSearchAndTailClearanceBothCrossTheSeam() throws Exception {
+		for (boolean coloredPlatform : new boolean[]{false, true}) {
+			final Circuit line = new Circuit(20);
+			line.color(7);
+			if (coloredPlatform) {
+				final var color = new SignalModification(line.nodes[8], line.nodes[9], false);
+				color.putColorToAdd(17);
+				line.rail(8).applyModification(color);
+			}
+			final Vehicle train = line.train(20, 1050);
+			final double entrance = line.circumference - 100;
+			for (int step = 0; step < 2000 && line.position(train) < 600; step++) line.tick();
+			assertTrue(line.position(train) >= 600);
+			// The exit is either 20 m before the seam or at the seam. Place a tail 47 m beyond it.
+			for (int step = 0; step < 1000; step++) {
+				final VehiclePosition body = new VehiclePosition();
+				final double tail = coloredPlatform ? 47 : 27;
+				body.addSegment(tail, tail + 5, Long.MAX_VALUE);
+				trainPositionFrames(line.sim).getLast().computeIfAbsent(line.nodes[0], unused ->
+						new Object2ObjectAVLTreeMap<>()).put(line.nodes[1], body);
+				line.tick();
+			}
+			assertEquals(0, train.completedLaps());
+			assertEquals(entrance, line.position(train), 1E-6);
+			assertFalse(line.rail(7).hasSimpleReservation());
+			for (int step = 0; step < 1000 && train.completedLaps() == 0; step++) line.tick();
+			assertEquals(1, train.completedLaps());
+		}
+	}
+
+	@Test void aUniformlyColoredLoopHonorsTheReservationWithoutAnExit() throws Exception {
+		final Circuit line = new Circuit(60);
+		for (int i = 0; i < 9; i++) {
+			final var color = new SignalModification(line.nodes[i], line.nodes[i + 1], false);
+			color.putColorToAdd(7);
+			line.rail(i).applyModification(color);
+		}
+		final Vehicle train = line.train(20, 1050);
+		for (int step = 0; step < 600; step++) {
+			if (step % 15 == 0) line.rail(0).blockRail(LongArrayList.of(7));
+			line.tick();
+		}
+		assertTrue(line.rail(8).hasSimpleReservation());
+		assertEquals(-60, line.position(train), 1E-6);
+		for (int step = 0; step < 2500 && train.completedLaps() == 0; step++) line.tick();
+		assertEquals(1, train.completedLaps());
+	}
+
+	@Test void onlyTheFeederChangesEndsBeforeJoiningTheCircuit() throws Exception {
+		final Circuit line = new Circuit(60, 1, 4, 7);
+		final Position start = new Position(80, 0, -80), end = new Position(0, 0, -80);
+		final Position junction = new Position(-80, 0, -80), tip = new Position(-84, 0, -80);
+		SidingPathInputTest.place(line.sim, Rail.newSidingRail(start, Angle.W, end, Angle.E, Rail.Shape.QUADRATIC,
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(), TransportMode.TRAIN));
+		TrainSimulationTestSupport.connect(line.sim, junction, end);
+		SidingPathInputTest.place(line.sim, Rail.newTurnBackRail(junction, Angle.W, tip, Angle.E, Rail.Shape.QUADRATIC,
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(), TransportMode.TRAIN));
+		final Position platformEntry = node(line.platformStart);
+		TrainSimulationTestSupport.connect(line.sim, junction, platformEntry);
+		final var link = Data.tryGet(line.sim.positionsToRail, junction, platformEntry);
+		final var color = new SignalModification(junction, platformEntry, false);
+		color.putColorToAdd(7);
+		link.applyModification(color);
+		final Vehicle train = line.train(-80, 1050);
+		int reversals = 0;
+		for (int step = 0; step < 6500 && train.completedLaps() < 3; step++) {
+			final boolean reversed = train.getReversed();
+			line.tick();
+			if (reversed != train.getReversed()) {
+				reversals++;
+				assertEquals(0, train.completedLaps());
+				assertTrue(link.isPathProtected());
+				final var current = trainPositionFrames(line.sim).getLast();
+				assertNotNull(Data.tryGet(current, junction, platformEntry));
+				assertNull(Data.tryGet(current, junction, end));
+			}
+		}
+		assertEquals(1, reversals);
+		assertEquals(3, train.completedLaps());
+		assertFalse(link.isPathProtected());
 	}
 }

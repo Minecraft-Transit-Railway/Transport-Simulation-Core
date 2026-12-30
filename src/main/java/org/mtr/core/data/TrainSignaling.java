@@ -154,8 +154,7 @@ public final class TrainSignaling {
 			long ahead = first, behind = joining.firstRailOrdinal();
 			double commonStart = entrance;
 			while (ahead > 0 && behind > 0) {
-				if (owner.layout.isSupportedTurnback(owner.layout.pathIndex(ahead)) ||
-						joining.owner.layout.isSupportedTurnback(joining.owner.layout.pathIndex(behind))) return false;
+				if (owner.layout.isSupportedTurnback(ahead) || joining.owner.layout.isSupportedTurnback(behind)) return false;
 				final PathData preceding = owner.layout.path().get(owner.layout.pathIndex(--ahead));
 				if (!preceding.isSameRail(joining.owner.layout.path().get(joining.owner.layout.pathIndex(--behind)))) return false;
 				commonStart -= preceding.getEndDistance() - preceding.getStartDistance();
@@ -271,15 +270,16 @@ public final class TrainSignaling {
 		}
 
 		double requiredTurnbackPosition(int firstReturnIndex) {
-			final PathData firstReturn = layout.path().get(firstReturnIndex);
+			// The head still belongs to the arriving lap until startUp actually changes ends.
+			final PathData firstReturn = layout.path().get(layout.pathIndex(firstReturnIndex));
 			// A technical reversal has no platform to clear. Cover the first actual movement.
-			return firstReturn.getRail().isPlatform() ? requiredDeparturePosition(firstReturn.getEndDistance()) :
-					firstReturn.getStartDistance() + trainLength + SidingCommon.ACCELERATION_DEFAULT;
+			return firstReturn.getRail().isPlatform() ? requiredDeparturePosition(layout.railEndDistance(firstReturnIndex, 0)) :
+					layout.railEndDistance(firstReturnIndex - 1, 0) + trainLength + SidingCommon.ACCELERATION_DEFAULT;
 		}
 
 		boolean tryTurnback(int firstReturnIndex, double nextStop, double followingLimit) {
 			if (!(trainLength > 0) || !layout.isSupportedTurnback(firstReturnIndex) ||
-					layout.path().get(firstReturnIndex).getStartDistance() != reportedHeadPosition) return false;
+					layout.railEndDistance(firstReturnIndex - 1, 0) != reportedHeadPosition) return false;
 			final double required = requiredTurnbackPosition(firstReturnIndex);
 			if (!Double.isFinite(required) || !(nextStop >= required)) return false;
 			return extend(Request.TURNBACK, required, followingLimit);
