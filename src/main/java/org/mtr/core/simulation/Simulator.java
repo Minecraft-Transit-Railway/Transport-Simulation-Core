@@ -34,6 +34,9 @@ import java.util.function.Consumer;
 @Log4j2
 public class Simulator extends Data implements Utilities {
 
+	// Sampled by each train siding when its route is published.
+	public final TrainSignaling trainSignaling = new TrainSignaling(this);
+	public final ObjectOpenHashSet<SignalLocation> pathSignals = new ObjectOpenHashSet<>();
 	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
 	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
 	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();
@@ -43,6 +46,15 @@ public class Simulator extends Data implements Utilities {
 	public final Long2ObjectOpenHashMap<Depot> depotIdMap = new Long2ObjectOpenHashMap<>();
 	public final Long2ObjectOpenHashMap<Home> homeIdMap = new Long2ObjectOpenHashMap<>();
 	public final Long2ObjectOpenHashMap<Landmark> landmarkIdMap = new Long2ObjectOpenHashMap<>();
+
+	public boolean hasOtherTrainOnRail(Position first, Position second, double length, long vehicleId) {
+		final boolean reversed = first.compareTo(second) > 0;
+		for (final var frame : vehiclePositions.get(TransportMode.TRAIN.ordinal())) {
+			final VehiclePosition positions = Data.tryGet(frame, reversed ? second : first, reversed ? first : second);
+			if (positions != null && positions.getClosestOverlap(0, length, false, vehicleId) >= 0) return true;
+		}
+		return false;
+	}
 
 	@Override
 	protected void syncLocalData() {
@@ -546,7 +558,7 @@ public class Simulator extends Data implements Utilities {
 			previouslyJammedRouteIds.clear();
 			previouslyJammedRouteIds.addAll(jammedRouteIds);
 			jammedRouteIds.clear();
-			sidings.forEach(siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
+			trainSignaling.forEachSidingInSimulationOrder(siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
 			clients.forEach(client -> client.sendUpdates(this));
 
 			if (autoSave) {

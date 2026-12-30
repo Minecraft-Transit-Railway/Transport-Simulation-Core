@@ -3,6 +3,11 @@ package org.mtr.core.data;
 import it.unimi.dsi.fastutil.doubles.DoubleDoubleImmutablePair;
 import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.longs.Long2LongAVLTreeMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import org.mtr.core.data.TrainSignaling.ConflictResource;
+import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.Set;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongConsumer;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -35,6 +40,8 @@ import java.io.IOException;
 public final class Rail extends RailSchema {
 
 	private long manualBlockCooldown;
+	private @Nullable ConflictResource pathTrack;
+	private @Nullable Long2ObjectOpenHashMap<ConflictResource> pathColorGroups;
 
 	public final double speedLimit1MetersPerMillisecond;
 	public final double speedLimit2MetersPerMillisecond;
@@ -339,7 +346,10 @@ public final class Rail extends RailSchema {
 	public void tick2(long millisElapsed) {
 		if (manualBlockCooldown > 0) {
 			if (isNotBlocked(preBlockedVehicleIds, 0) && isNotBlocked(currentlyBlockedVehicleIds, 0) && isNotBlocked(preBlockedVehicleIdsOld, 0) && isNotBlocked(currentlyBlockedVehicleIdsOld, 0)) {
-				manualBlockColors.forEach(color -> reserveRail(0, color, new ObjectOpenHashSet<>(), this, true));
+				manualBlockColors.forEach(color -> {
+					final ConflictResource group = pathColorGroups == null ? null : pathColorGroups.get(color);
+					if (group == null || !group.isHeld()) reserveRail(0, color, new ObjectOpenHashSet<>(), this, true);
+				});
 			}
 			manualBlockCooldown = Math.max(0, manualBlockCooldown - millisElapsed);
 		}
@@ -456,7 +466,52 @@ public final class Rail extends RailSchema {
 		manualBlockColors.addAll(colors.isEmpty() ? signalColors : colors);
 	}
 
+	// Fixed topology. Materialize only colors touched by a published route.
+	void indexRouteResources(Map<ConflictResource, Integer> lastSections, int index) {
+		if (pathTrack == null) pathTrack = new ConflictResource();
+		lastSections.put(pathTrack, index);
+		for (final long color : signalColors) {
+			if (pathColorGroups == null || !pathColorGroups.containsKey(color)) {
+				final ConflictResource group = new ConflictResource();
+				final ArrayDeque<Rail> pending = new ArrayDeque<>();
+				pending.add(this);
+				while (!pending.isEmpty()) {
+					final Rail rail = pending.removeFirst();
+					if (!rail.signalColors.contains(color)) continue;
+					if (rail.pathColorGroups == null) rail.pathColorGroups = new Long2ObjectOpenHashMap<>();
+					if (rail.pathColorGroups.putIfAbsent(color, group) != null) continue;
+					pending.addAll(rail.connectedRails1);
+					pending.addAll(rail.connectedRails2);
+				}
+			}
+			lastSections.put(pathColorGroups.get(color), index);
+		}
+	}
+
+	boolean hasPathColorGroup(ConflictResource resource) {
+		return pathColorGroups != null && pathColorGroups.containsValue(resource);
+	}
+
+	void addSimpleTrainProtection(Set<ConflictResource> resources) {
+		if (pathTrack != null) resources.add(pathTrack);
+		if (pathColorGroups != null) resources.addAll(pathColorGroups.values());
+	}
+
+	boolean isPathProtected() {
+		if (pathTrack != null && pathTrack.isHeld()) return true;
+		if (pathColorGroups != null) {
+			for (final ConflictResource group : pathColorGroups.values()) if (group.isHeld()) return true;
+		}
+		return false;
+	}
+
+	boolean hasSimpleReservation() {
+		return !preBlockedVehicleIds.isEmpty() || !preBlockedVehicleIdsOld.isEmpty() ||
+				!currentlyBlockedVehicleIds.isEmpty() || !currentlyBlockedVehicleIdsOld.isEmpty();
+	}
+
 	boolean isBlocked(long vehicleId, BlockReservation blockReservation) {
+		if (isPathProtected()) return true;
 		if (signalColors.isEmpty() || isNotBlocked(preBlockedVehicleIds, vehicleId) && isNotBlocked(currentlyBlockedVehicleIds, vehicleId) && isNotBlocked(preBlockedVehicleIdsOld, vehicleId) && isNotBlocked(currentlyBlockedVehicleIdsOld, vehicleId)) {
 			if (blockReservation != BlockReservation.DO_NOT_RESERVE) {
 				signalColors.forEach(color -> reserveRail(vehicleId, color, new ObjectOpenHashSet<>(), this, blockReservation == BlockReservation.CURRENTLY_RESERVE));

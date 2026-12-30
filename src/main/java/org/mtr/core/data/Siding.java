@@ -36,6 +36,7 @@ public final class Siding extends SidingSchema implements Utilities {
 
 	@Nullable
 	private PathData defaultPathData;
+	private @Nullable SidingSignalingPlan signalingPlan;
 	private double timeOffsetForRepeating;
 
 	private final ObjectArrayList<SidingPathFinder<Siding, Platform>> sidingPathFinderSidingToMainRoute = new ObjectArrayList<>();
@@ -102,6 +103,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		while (iterator.hasNext()) {
 			final Long2ObjectMap.Entry<Vehicle> entry = iterator.next();
 			if (!entry.getValue().getIsOnRoute()) {
+				endSignalingRun(entry.getValue());
 				iterator.remove();
 			}
 		}
@@ -128,7 +130,10 @@ public final class Siding extends SidingSchema implements Utilities {
 		if (initialized || area == null || tick() || defaultPathData == null) {
 			return;
 		}
-		generatePathDistancesAndTimeSegments();
+		// tick() can have completed path generation before it resolved the parking rail.
+		if (signalingPlan == null) {
+			generatePathDistancesAndTimeSegments();
+		}
 		if (pendingVehicles != null) {
 			for (final VehicleSchema.Fields fields : pendingVehicles) {
 				final Vehicle vehicle = new Vehicle(fields, createExtraData(area, defaultPathData), this, (Simulator) data);
@@ -143,7 +148,15 @@ public final class Siding extends SidingSchema implements Utilities {
 		initialized = true;
 	}
 
+	@Nullable
+	SidingSignalingPlan getSignalingPlan() {
+		return signalingPlan;
+	}
+
 	private VehicleExtraData createExtraData(Depot area, PathData defaultPathData) {
+		if (signalingPlan != null) {
+			return VehicleExtraData.create(area.getId(), id, railLength, vehicleCars, signalingPlan.vehiclePath(), acceleration, deceleration, getIsManual(), maxManualSpeed, manualToAutomaticTime);
+		}
 		return VehicleExtraData.create(area.getId(), id, railLength, vehicleCars, pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, defaultPathData, area.getRepeatInfinitely(), acceleration, deceleration, getIsManual(), maxManualSpeed, manualToAutomaticTime);
 	}
 
@@ -153,12 +166,18 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	/** Time catch-up can discard deployed vehicles only after they were bound to a depot. */
+	private void endSignalingRun(Vehicle vehicle) {
+		if (data instanceof Simulator simulator) simulator.trainSignaling.endRun(vehicle);
+	}
+
 	public void clearActiveVehicles() {
+		vehicleIdMap.values().forEach(this::endSignalingRun);
 		vehicleIdMap.clear();
 	}
 
 	public void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, long cruisingAltitude) {
-		vehicleIdMap.clear();
+		signalingPlan = null;
+		clearActiveVehicles();
 		pathSidingToMainRoute.clear();
 		pathMainRouteToSiding.clear();
 		sidingPathFinderSidingToMainRoute.clear();
@@ -225,7 +244,8 @@ public final class Siding extends SidingSchema implements Utilities {
 			}
 		}
 		if (area == null) {
-			vehicleIdMap.clear();
+			signalingPlan = null;
+			clearActiveVehicles();
 			pathMainRoute.clear();
 			pathSidingToMainRoute.clear();
 			pathMainRouteToSiding.clear();
@@ -287,7 +307,10 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 
 		if (!trainsToRemove.isEmpty()) {
-			trainsToRemove.forEach(vehicle -> vehicleIdMap.remove(vehicle.getId()));
+			trainsToRemove.forEach(vehicle -> {
+				endSignalingRun(vehicle);
+				vehicleIdMap.remove(vehicle.getId());
+			});
 		}
 	}
 
@@ -698,8 +721,9 @@ public final class Siding extends SidingSchema implements Utilities {
 	 * After a path is set, generate the distance and time values. Should only be called during initialisation and after a path is generated.
 	 */
 	private void generatePathDistancesAndTimeSegments() {
+		signalingPlan = null;
 		final Depot area = getArea();
-		vehicleIdMap.clear();
+		clearActiveVehicles();
 		pathMainRoute.clear();
 		trips.clear();
 		platformTripStopTimes.clear();
@@ -722,6 +746,12 @@ public final class Siding extends SidingSchema implements Utilities {
 				if (area.getRepeatInfinitely() && overlappingFromRepeating) {
 					pathSidingToMainRoute.add(pathMainRoute.removeFirst());
 				}
+			}
+
+			if (pathMainRoute.isEmpty()) {
+				pathSidingToMainRoute.clear();
+				pathMainRouteToSiding.clear();
+				return;
 			}
 
 			if (SidingPathFinder.overlappingPaths(pathMainRoute, pathMainRouteToSiding)) {
@@ -859,6 +889,12 @@ public final class Siding extends SidingSchema implements Utilities {
 			}
 
 			timeOffsetForRepeating = time - timeOffsetForRepeating;
+			if (transportMode == TransportMode.TRAIN && data instanceof Simulator simulator) {
+				final VehiclePathLayout vehiclePath = VehiclePathLayout.fromCompleteSegments(pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, area.getRepeatInfinitely());
+				if (vehiclePath != null) {
+					signalingPlan = SidingSignalingPlan.compile(simulator, vehiclePath);
+				}
+			}
 		}
 	}
 

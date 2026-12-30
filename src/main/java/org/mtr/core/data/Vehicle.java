@@ -86,6 +86,7 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	public void simulate(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, @Nullable Long2ObjectOpenHashMap<LongObjectImmutablePair<Vehicle>> vehicleTimesAlongRoute) {
+		final double previousHead = railProgress;
 		final int currentIndex;
 		final BooleanBooleanImmutablePair containsDriverAndDoorOverride = vehicleExtraData.containsDriverAndDoorOverride();
 		manualCooldown = vehicleExtraData.getIsManualAllowed() && containsDriverAndDoorOverride.leftBoolean() ? vehicleExtraData.getManualToAutomaticTime() : Math.max(0, manualCooldown - millisElapsed);
@@ -114,6 +115,9 @@ public class Vehicle extends VehicleSchema {
 		stoppingCooldown = Math.max(0, stoppingCooldown - millisElapsed);
 
 		if (vehiclePositions != null && vehiclePositions.size() > 1) {
+			if (getIsOnRoute() && !transportMode.continuousMovement) {
+				simulator.trainSignaling.protectSimpleTrain(vehicleExtraData, previousHead, railProgress, safeStoppingDistance());
+			}
 			writeVehiclePositions(currentIndex, vehiclePositions.get(1));
 		}
 
@@ -352,13 +356,51 @@ public class Vehicle extends VehicleSchema {
 		}
 	}
 
+	// Pure query: a held entry can hide a closer train-spacing constraint, even during cooldown.
+	private double limitByActiveRoutes(ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions,
+	                                   int currentIndex, double plannedStop, double brakingDistance, long millisElapsed) {
+		// advanceMotion uses the updated speed for the entire step.
+		final double targetBound = isCurrentlyManual() ? vehicleExtraData.getMaxManualSpeed() :
+				vehicleExtraData.immutablePath.get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
+		final double stepBound = Math.max(Math.max(speed, SidingCommon.ACCELERATION_DEFAULT), targetBound) * millisElapsed;
+		final double gap = transportMode.stoppingSpace;
+		final double searchEnd = Math.min(plannedStop, railProgress + Math.max(brakingDistance, stepBound)) + gap;
+		final int size = vehicleExtraData.getRepeatIndex2() > 0 ? vehicleExtraData.getRepeatIndex2() : vehicleExtraData.immutablePath.size();
+		double limit = plannedStop;
+		boolean foundEntry = false;
+		for (int i = currentIndex; i < size; i++) {
+			final PathData section = vehicleExtraData.immutablePath.get(i);
+			final double start = Math.max(railProgress, section.getStartDistance());
+			final double end = Math.min(searchEnd, limit + gap);
+			if (start >= end) break;
+			if (!foundEntry) {
+				if (!section.getRail().isPathProtected()) continue;
+				foundEntry = true;
+				limit = Math.min(limit, start);
+			}
+			// A short first rail need not contain the whole gap. Check both frames, with no color writes.
+			final DoubleDoubleImmutablePair bounds = getBlockedBounds(section, start, Math.min(end, limit + gap));
+			for (final var frame : positions) {
+				final VehiclePosition other = Data.tryGet(frame, section.getOrderedPosition1(), section.getOrderedPosition2());
+				if (other == null) continue;
+				final double overlap = other.getClosestOverlap(bounds.leftDouble(), bounds.rightDouble(), section.reversePositions, id);
+				if (overlap >= 0) limit = Math.min(limit, Math.max(railProgress, start + overlap - gap));
+			}
+		}
+		return limit;
+	}
+
+	private double safeStoppingDistance() {
+		return 0.5 * speed * speed / vehicleExtraData.getDeceleration() * (isCurrentlyManual() ? POWER_LEVEL_RATIO : 1);
+	}
+
 	private void simulateMoving(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, int currentIndex) {
 		final double stoppingPoint;
 		final double speedTarget;
 		final int powerLevel;
 
 		lastMovementMillis = simulator.getCurrentMillis();
-		final double safeStoppingDistance = 0.5 * speed * speed / vehicleExtraData.getDeceleration() * (isCurrentlyManual() ? POWER_LEVEL_RATIO : 1); // when on manual mode, check for blocked rails on the lowest deceleration (B1)
+		final double safeStoppingDistance = safeStoppingDistance(); // when on manual mode, check for blocked rails on the lowest deceleration (B1)
 		final double hardStoppingDistance = 0.5 * speed * speed / (SidingCommon.MAX_ACCELERATION * 2);
 
 		// Set the stopping point
@@ -370,7 +412,9 @@ public class Vehicle extends VehicleSchema {
 				vehicleExtraData.closeDoors();
 			}
 		} else {
-			final double pathStoppingPoint = getPathStoppingPoint();
+			final double plannedStop = getPathStoppingPoint();
+			final double pathStoppingPoint = vehiclePositions != null && simulator.trainSignaling.hasActiveRuns() ?
+					limitByActiveRoutes(vehiclePositions, currentIndex, plannedStop, safeStoppingDistance, millisElapsed) : plannedStop;
 			if (stoppingCooldown > 0) {
 				stoppingPoint = Math.min(vehicleExtraData.getStoppingPoint(), pathStoppingPoint);
 			} else {
@@ -547,6 +591,11 @@ public class Vehicle extends VehicleSchema {
 	 * @return the distance until the rail is blocked or -1 if there is nothing in front
 	 */
 	private double railBlockedDistance(int currentIndex, double checkRailProgress, double checkDistance, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, boolean reserveRail, boolean secondPass) {
+		// startUp moves the head a small distance, even before the next moving step.
+		if (checkDistance == 0 && checkRailProgress == railProgress && vehiclePositions != null && simulator.trainSignaling.hasActiveRuns()) {
+			final double startHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
+			if (limitByActiveRoutes(vehiclePositions, currentIndex, startHead, SidingCommon.ACCELERATION_DEFAULT, 0) < startHead) return 0;
+		}
 		int index = currentIndex;
 
 		while (vehiclePositions != null && index < vehicleExtraData.immutablePath.size()) {
@@ -588,6 +637,7 @@ public class Vehicle extends VehicleSchema {
 	private boolean checkAndBlockSignal(int currentIndex, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, boolean reserveRail, boolean secondPass) {
 		final PathData firstPathData = vehicleExtraData.immutablePath.get(currentIndex);
 
+		if (firstPathData.getRail().isPathProtected()) return true;
 		if (secondPass) {
 			return firstPathData.isSignalBlocked(id, Rail.BlockReservation.DO_NOT_RESERVE);
 		} else {
