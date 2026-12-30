@@ -20,7 +20,7 @@ final class SharedRouteTest {
 	private static final int A = 210, B = 450, C = 690;
 	private static final double LENGTH = 40;
 
-	private enum Layout { PLAIN, COLORED, THREE_TRAINS }
+	private enum Layout { PLAIN, COLORED, THREE_TRAINS, DIVERGING }
 
 	// The siding paths have different distances to A. Compare positions from A onwards only.
 	private final class Line {
@@ -33,7 +33,7 @@ final class SharedRouteTest {
 		}
 
 		Line(boolean share, boolean reverseOrder, Layout layout) throws Exception {
-			final boolean withThirdTrain = layout == Layout.THREE_TRAINS;
+			final boolean withThirdTrain = layout == Layout.THREE_TRAINS || layout == Layout.DIVERGING;
 			simulator = new Simulator("line", new String[]{"line"}, temporaryDirectory.resolve(share + "-" + reverseOrder + "-" + layout), false);
 			for (int z : reverseOrder ? new int[]{20, 0} : new int[]{0, 20}) {
 				approach(simulator, z);
@@ -49,6 +49,13 @@ final class SharedRouteTest {
 				start = end;
 			}
 			place(simulator, SidingPathInputTest.savedRail(760, 800, false));
+			if (layout == Layout.DIVERGING) {
+				connect(simulator, node(B, 0), node(530, 20));
+				connect(simulator, node(530, 20), node(690, 20));
+				connect(simulator, node(690, 20), node(810, 0));
+				place(simulator, SidingPathInputTest.savedRail(810, 850, false));
+				simulator.pathSignals.add(new SignalLocation(node(690, 20), Angle.E));
+			}
 			for (int x : new int[]{A, B, C}) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
 				simulator.pathSignals.add(signal);
@@ -65,7 +72,7 @@ final class SharedRouteTest {
 			}
 			((Data) simulator).setCurrentMillis(1000);
 			leader = schedule(simulator, 0, 1050, 130, 800);
-			follower = schedule(simulator, 20, 5050, 130, 800);
+			follower = schedule(simulator, 20, 5050, 130, layout == Layout.DIVERGING ? 850 : 800);
 			third = withThirdTrain ? schedule(simulator, 40, 9050, 130, 800) : null;
 			if (third != null) third.simulate(50, trainPositionFrames(simulator), null);
 			final Siding simulatedLast = simulator.sidings.stream().filter(siding -> siding.containsPos(node(0, reverseOrder ? 0 : 20))).findFirst().orElseThrow();
@@ -206,22 +213,27 @@ final class SharedRouteTest {
 	}
 
 	@Test void aLaterTrainMayEnterAnOccupiedBCButCannotExemptAnOutsider() throws Exception {
-		final Line line = new Line(true, false);
-		line.advance(570);
-		final var first = line.authority(line.leader);
-		final var second = line.authority(line.follower);
-		assertEquals(4, first.grantedThrough());
-		assertEquals(3, second.grantedThrough());
-		line.putLeaderTailAt(B - 12);
-		final var frame = trainPositionFrames(line.simulator).getLast();
-		final var bodies = Data.tryGet(frame, node(B, 0), node(530, 0));
-		assertNotNull(bodies);
-		bodies.addSegment(40, 55, Long.MAX_VALUE);
-		assertFalse(second.tryNextBlock());
-		assertEquals(3, second.grantedThrough());
-		line.putLeaderTailAt(B - 12);
-		assertTrue(second.tryNextBlock());
-		assertEquals(4, second.grantedThrough());
+		// The same request must work before, exactly at and after release of AB.
+		for (double offset : new double[]{-12, -0.001, 0, 0.001, 7.999, 8}) {
+			final Line line = new Line(true, false);
+			line.advance(570);
+			final var first = line.authority(line.leader);
+			final var second = line.authority(line.follower);
+			assertEquals(4, first.grantedThrough());
+			assertEquals(3, second.grantedThrough());
+			line.putLeaderTailAt(B + offset);
+			final var frame = trainPositionFrames(line.simulator).getLast();
+			final var bodies = Data.tryGet(frame, node(B, 0), node(530, 0));
+			assertNotNull(bodies);
+			bodies.addSegment(60, 72, Long.MAX_VALUE);
+			assertFalse(second.tryNextBlock());
+			assertEquals(3, second.grantedThrough());
+			line.putLeaderTailAt(B + offset);
+			assertTrue(second.tryNextBlock());
+			assertEquals(4, second.grantedThrough());
+			line.follower.simulate(1, trainPositionFrames(line.simulator), null);
+			assertEquals(B + offset - 8, line.follower.getVehicleExtraData().getStoppingPoint() - line.followerOffset, 1E-6);
+		}
 	}
 
 	@Test void aColoredRouteRemainsExclusiveEvenWithTheEntranceEnabled() throws Exception {
@@ -349,6 +361,38 @@ final class SharedRouteTest {
 			}
 			assertTrue(third.tryNextBlock());
 			assertEquals(4, third.grantedThrough());
+		}
+	}
+
+	@Test void aTrainForDDelaysTheNextTrainForCUntilItsTailClearsB() throws Exception {
+		for (boolean reverse : new boolean[]{false, true}) {
+			final Line line = new Line(true, reverse, Layout.DIVERGING);
+			final Rail exit = Data.tryGet(line.simulator.positionsToRail, node(C, 0), node(760, 0));
+			final Rail branch = Data.tryGet(line.simulator.positionsToRail, node(B, 0), node(530, 20));
+			assertTrue(line.follower.getVehicleExtraData().immutablePath.stream().anyMatch(section -> section.getRail() == branch));
+			boolean allOnAB = false, waitingForMiddleTail = false, rejoined = false;
+			for (int i = 0; i < 1250; i++) {
+				final double firstTail = line.head(line.leader) - LENGTH;
+				final double middleTail = line.head(line.follower) - LENGTH;
+				exit.blockRail(LongArrayList.of(9));
+				line.tick();
+				final var first = line.authority(line.leader);
+				final var middle = line.authority(line.follower);
+				final var third = line.authority(line.third);
+				if (first == null || middle == null || third == null) continue;
+				if (third.grantedThrough() == 3 && firstTail < B) allOnAB = true;
+				if (firstTail < B) assertTrue(middle.grantedThrough() < 4);
+				if (middleTail < B) {
+					assertTrue(third.grantedThrough() < 4);
+					if (middle.grantedThrough() >= 4) waitingForMiddleTail = true;
+				} else if (third.grantedThrough() >= 4 && !rejoined) {
+					assertEquals(4, first.grantedThrough());
+					assertTrue(firstTail < C);
+					assertTrue(branch.isPathProtected());
+					rejoined = true;
+				}
+			}
+			assertTrue(allOnAB && waitingForMiddleTail && rejoined);
 		}
 	}
 }

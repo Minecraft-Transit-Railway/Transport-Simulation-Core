@@ -101,10 +101,30 @@ public final class TrainSignaling {
 			return owner == previous.owner && exitBoundarySequenceNumber == previous.exitBoundarySequenceNumber + 1;
 		}
 
-		boolean tailClearsEntranceGap() {
-			final RouteSequence.Section first = block.sections().getFirst();
-			final double entrance = first.endDistance() - first.rail().railMath.getLength();
-			return owner.committedTailPosition >= entrance + FOLLOWING_GAP_METERS;
+		private double entrancePosition() {
+			return exitBoundarySequenceNumber == 1 ? owner.layout.path().getFirst().getStartDistance() :
+					owner.routes.endingAt(exitBoundarySequenceNumber - 1).sections().getLast().endDistance();
+		}
+
+		// Only finite routes can be shared. A signal on the common approach does not
+		// restart the gap, even after the leader has released its preceding use.
+		boolean tailClearsEntryFor(RouteLockUse joining) {
+			final double entrance = entrancePosition();
+			final double tail = owner.committedTailPosition;
+			if (tail >= entrance + FOLLOWING_GAP_METERS) return true;
+			if (tail < entrance) return false;
+
+			final List<PathData> aheadPath = owner.layout.path();
+			final List<PathData> joiningPath = joining.owner.layout.path();
+			int aheadIndex = Utilities.getIndexFromConditionalList(aheadPath, entrance);
+			int joiningIndex = Utilities.getIndexFromConditionalList(joiningPath, joining.entrancePosition());
+			while (aheadIndex > 0 && joiningIndex > 0) {
+				if (owner.layout.isSupportedTurnback(aheadIndex) || joining.owner.layout.isSupportedTurnback(joiningIndex)) return false;
+				final PathData preceding = aheadPath.get(--aheadIndex);
+				if (!preceding.isSameRail(joiningPath.get(--joiningIndex))) return false;
+				if (tail >= preceding.getStartDistance() + FOLLOWING_GAP_METERS) return true;
+			}
+			return false;
 		}
 
 		boolean releaseThrough(double tail, double offset) {
@@ -334,7 +354,7 @@ public final class TrainSignaling {
 			// A use staged in this same batch would join at the end of its approach.
 			final int position = approach.isEmpty() ? 0 : approach.indexOf(previous);
 			final int aheadCount = position < 0 ? approach.size() : position;
-			if (aheadCount == 0) return target.isEmpty() || target.getLast().tailClearsEntranceGap();
+			if (aheadCount == 0) return target.isEmpty() || target.getLast().tailClearsEntryFor(candidate);
 
 			// While those trains still cover AB, nobody from another approach can join behind them on BC.
 			// Example: AB = [2, 3], BC = [1, 2]. Train 3 can follow train 2 across B.
