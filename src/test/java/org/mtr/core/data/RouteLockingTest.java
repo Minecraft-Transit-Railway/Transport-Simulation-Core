@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.Rail.BlockReservation.*;
+import static org.mtr.core.data.TrainSimulationTestSupport.trainPositionFrames;
 
 final class RouteLockingTest {
 	@TempDir Path temporaryDirectory;
@@ -342,20 +343,12 @@ final class RouteLockingTest {
 		return new Vehicle(data, null, TransportMode.TRAIN, network.simulator);
 	}
 
-	@SuppressWarnings("unchecked")
-	private static ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> trainFrames(Simulator simulator) throws Exception {
-		final var field = Simulator.class.getDeclaredField("vehiclePositions");
-		field.setAccessible(true);
-		return (ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>)
-				((List<?>) field.get(simulator)).get(TransportMode.TRAIN.ordinal());
-	}
-
 	@Test void existingSimpleBodyOnUncoloredRailBlocksPbsForBothFrames() throws Exception {
 		final Network network = new Network();
 		final MovementAuthority first = network.begin(network.first);
 		final Rail parking = network.rail(0, 80);
 		final Vehicle other = simpleVehicle(network, parking);
-		final var positions = trainFrames(network.simulator);
+		final var positions = trainPositionFrames(network.simulator);
 		other.simulate(50, positions, null);
 		assertTrue(other.tryStartUp(0, 0, positions));
 		assertFalse(parking.hasSimpleReservation());

@@ -13,35 +13,15 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.TransportMode.TRAIN;
+import static org.mtr.core.data.TrainSimulationTestSupport.readVehicleNumber;
+import static org.mtr.core.data.TrainSimulationTestSupport.tickSimulator;
+import static org.mtr.core.data.TrainSimulationTestSupport.trainPositionFrames;
 
 final class ApproachProtectionTest {
 	@TempDir Path temporaryDirectory;
 	private int trialNumber;
 
 	private static Position node(int x) { return new Position(x, 0, 0); }
-
-	private static double read(Vehicle train, String name) {
-		try {
-			for (Class<?> type = train.getClass(); type != null; type = type.getSuperclass()) {
-				try {
-					final var field = type.getDeclaredField(name);
-					field.setAccessible(true);
-					return ((Number) field.get(train)).doubleValue();
-				} catch (NoSuchFieldException ignored) {}
-			}
-		} catch (ReflectiveOperationException e) {
-			throw new AssertionError(e);
-		}
-		throw new AssertionError(name);
-	}
-
-	@SuppressWarnings("unchecked")
-	private static ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> trainFrames(Simulator simulator) throws Exception {
-		final var field = Simulator.class.getDeclaredField("vehiclePositions");
-		field.setAccessible(true);
-		return (ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>)
-				((List<?>) field.get(simulator)).get(TransportMode.TRAIN.ordinal());
-	}
 
 	private final class Junction {
 		final Simulator simulator = new Simulator("train", new String[]{"train"}, temporaryDirectory.resolve("map" + trialNumber++), false);
@@ -57,7 +37,7 @@ final class ApproachProtectionTest {
 		double parkedTail = Double.NaN;
 
 		Junction(boolean pbsFirst, double head, double speed, double acceleration, double deceleration, boolean remoteColor) throws Exception {
-			positions = trainFrames(simulator);
+			positions = trainPositionFrames(simulator);
 			final Rail approach = track(node(0), Angle.E, node(100), Angle.W, true);
 			throat = track(node(100), Angle.E, node(102), Angle.W, false);
 			beyond = track(node(102), Angle.E, node(200), Angle.W, false);
@@ -150,8 +130,8 @@ final class ApproachProtectionTest {
 			return siding;
 		}
 
-		double head() { return read(train, "railProgress"); }
-		double speed() { return read(train, "speed"); }
+		double head() { return readVehicleNumber(train, "railProgress"); }
+		double speed() { return readVehicleNumber(train, "speed"); }
 
 		void tick(long millis, boolean request, boolean obstacle) {
 			step++;
@@ -202,14 +182,14 @@ final class ApproachProtectionTest {
 			final Junction j = new Junction(first, 90, .018, .000004, .000004, false);
 			j.tick(50, false, true);
 			assertEquals(122, j.train.getVehicleExtraData().getStoppingPoint(), 1E-6);
-			assertEquals(950, read(j.train, "stoppingCooldown"));
+			assertEquals(950, readVehicleNumber(j.train, "stoppingCooldown"));
 			j.tick(50, true, false);
 			assertFalse(j.recorded());
 			assertFalse(j.granted);
 			assertEquals(1, j.authority.grantedThrough());
 			for (int i = 0; i < 12; i++) j.tick(50, true, false);
 			assertEquals(101.272376, j.head(), 1E-5);
-			assertEquals(300, read(j.train, "stoppingCooldown"));
+			assertEquals(300, readVehicleNumber(j.train, "stoppingCooldown"));
 			assertFalse(j.granted);
 			assertFalse(j.conflict.isPathProtected());
 			for (int i = 0; i < 60 && !j.granted; i++) {
@@ -288,7 +268,7 @@ final class ApproachProtectionTest {
 		final Junction j = new Junction(true, 90, .018, .000004, .000004, false);
 		j.insertObstacle();
 		j.simple.simulateVehicles(50, j.positions);
-		assertEquals(950, read(j.train, "stoppingCooldown"));
+		assertEquals(950, readVehicleNumber(j.train, "stoppingCooldown"));
 		assertEquals(122, j.train.getVehicleExtraData().getStoppingPoint(), 1E-6);
 		assertTrue(j.authority.tryNextBlock());
 		j.tick(50, false, false);
@@ -328,12 +308,10 @@ final class ApproachProtectionTest {
 	@Test
 	void realSimulatorTickPublishesAndExpiresSweptProtection() throws Exception {
 		final Junction j = new Junction(true, 91, .018, .000004, .000004, false);
-		final var tick = Simulator.class.getDeclaredMethod("tick", long.class);
-		tick.setAccessible(true);
-		tick.invoke(j.simulator, 1000L);
+		tickSimulator(j.simulator, 1000L);
 		assertEquals(113, j.head(), 1E-6);
 		assertFalse(j.authority.tryNextBlock());
-		tick.invoke(j.simulator, 50L);
+		tickSimulator(j.simulator, 50L);
 		assertTrue(j.head() > 113);
 		assertTrue(j.authority.tryNextBlock());
 	}

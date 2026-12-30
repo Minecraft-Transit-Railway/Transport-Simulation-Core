@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 /** One writer on the simulator thread. This first integration stage only grants exclusive routes. */
 public final class TrainSignaling {
 	private static final double SIGNAL_SETBACK_METERS = 8;
-	private static final double FOLLOWING_GAP_METERS = 8;
+	private static final double FOLLOWING_GAP_METERS = TransportMode.TRAIN.stoppingSpace;
 	private final Map<Vehicle, MovementAuthority> runs = new IdentityHashMap<>();
 	private final Set<EndpointPair> activePairs = new HashSet<>();
 	private final Simulator simulator;
@@ -25,6 +25,7 @@ public final class TrainSignaling {
 	private final ObjectArrayList<Siding> simpleSidings = new ObjectArrayList<>();
 	private final ObjectArrayList<Siding> pathBasedSidings = new ObjectArrayList<>();
 	private boolean collectingSimpleTrains;
+	private boolean simulatingPathBasedTrains;
 
 	public TrainSignaling(Simulator simulator) {
 		this.simulator = simulator;
@@ -46,7 +47,14 @@ public final class TrainSignaling {
 		} finally {
 			collectingSimpleTrains = false;
 		}
-		pathBasedSidings.forEach(simulate);
+		simulatingPathBasedTrains = true;
+		try {
+			pathBasedSidings.forEach(simulate);
+		} finally {
+			simulatingPathBasedTrains = false;
+		}
+		// A later train in this step must not take rails just traversed by an earlier one.
+		for (final MovementAuthority authority : runs.values()) authority.releaseClearedSections();
 	}
 
 	// Normal forward motion only. Never turn a swept interval into a legacy reservation.
@@ -85,6 +93,11 @@ public final class TrainSignaling {
 			exitBoundarySequenceNumber = number;
 			this.block = block;
 		}
+	}
+
+	@Nullable
+	MovementAuthority authorityFor(Vehicle vehicle) {
+		return runs.get(vehicle);
 	}
 
 	MovementAuthority beginRun(Siding siding, Vehicle vehicle) {
@@ -132,15 +145,29 @@ public final class TrainSignaling {
 			return extend(true, 0, Double.POSITIVE_INFINITY);
 		}
 
+		// Each ordinary extension is independent. The first block reaching the stop ends this request,
+		// even if several earlier boundaries have the same usable waiting position.
+		void requestApproach(double lookAhead, double nextStop) {
+			final double target = Math.min(lookAhead, nextStop);
+			while (waitingPosition < target) {
+				if (!tryNextBlock()) return;
+			}
+		}
+
+		double requiredDeparturePosition(double platformExit) {
+			return platformExit + trainLength + FOLLOWING_GAP_METERS;
+		}
+
 		// The caller supplies the actual stop and external constraints, never a list of locks.
 		boolean tryDeparture(double platformExit, double nextStop, double followingLimit) {
-			final double required = platformExit + trainLength + FOLLOWING_GAP_METERS;
+			final double required = requiredDeparturePosition(platformExit);
 			if (lastHeadPosition != platformExit || !Double.isFinite(required) || !(nextStop >= required)) return false;
 			return extend(false, required, followingLimit);
 		}
 
 		private boolean extend(boolean singleBlock, double required, double followingLimit) {
-			if (closed || collectingSimpleTrains) return false;
+			if (closed || collectingSimpleTrains || !(followingLimit >= required)) return false;
+			if (!singleBlock && waitingPosition >= required) return true;
 			final ObjectArrayList<RouteLockUse> pending = new ObjectArrayList<>();
 			final Set<EndpointPair> pendingPairs = new HashSet<>();
 			final Map<ConflictResource, RouteLockUse> pendingResources = new HashMap<>();
@@ -171,7 +198,6 @@ public final class TrainSignaling {
 				candidateLimit = block.waitingPosition(candidateLimit, routes.offsetAt(number), SIGNAL_SETBACK_METERS);
 				if (singleBlock) break;
 			}
-			if (!(followingLimit >= required)) return false;
 
 			// No callbacks, legacy writes or fallible business checks after this point.
 			activePairs.addAll(pendingPairs);
@@ -194,7 +220,11 @@ public final class TrainSignaling {
 				throw new IllegalArgumentException("Outside the granted forward interval");
 			}
 			lastHeadPosition = head;
-			final double tail = head - trainLength;
+			if (!simulatingPathBasedTrains) releaseClearedSections();
+		}
+
+		private void releaseClearedSections() {
+			final double tail = lastHeadPosition - trainLength;
 			while (!activeUses.isEmpty()) {
 				final RouteLockUse use = activeUses.getFirst();
 				final double offset = routes.offsetAt(use.exitBoundarySequenceNumber);
