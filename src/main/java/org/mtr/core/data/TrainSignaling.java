@@ -94,7 +94,6 @@ public final class TrainSignaling {
 	static final class ConflictResource {
 		// A released prefix can be reassigned while the old route is still active.
 		private @Nullable RouteLockUse lastUse;
-		boolean manualBlockRequested;
 
 		boolean isHeld() {
 			return lastUse != null && lastUse.firstUnreleasedSection <= lastUse.block.lastSectionByResource().get(this);
@@ -319,10 +318,9 @@ public final class TrainSignaling {
 					if (simpleTrainProtection.contains(resource)) return false;
 					RouteLockUse holder = pendingResources.put(resource, use);
 					if (holder == null && resource.isHeld()) holder = resource.lastUse;
-					if (holder == null || predecessors.contains(holder)) {
-						// Do not admit another train while a manual block is waiting for the current users to clear.
-						if (resource.manualBlockRequested) return false;
-						if (holder != null && (holder.colorCrossesBoundary(resource) || use.colorCrossesBoundary(resource))) return false;
+					if (holder == null) continue;
+					if (predecessors.contains(holder)) {
+						if (holder.colorCrossesBoundary(resource) || use.colorCrossesBoundary(resource)) return false;
 						continue;
 					}
 					if (turnback && heldUnderTrain(holder, resource)) continue;

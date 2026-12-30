@@ -61,6 +61,12 @@ final class RepeatingRouteTest {
 			((Data) sim).setCurrentMillis(1000);
 		}
 
+		// These spacing tests need a fixed obstruction beyond the seam, even in busy traffic.
+		void makeExitExclusive() {
+			color(1);
+			sim.movingBlockEntrances.remove(new SignalLocation(nodes[1], directions[1]));
+		}
+
 		void color(int index) {
 			final var color = new SignalModification(nodes[index], nodes[index + 1], false);
 			color.putColorToAdd(index + 10);
@@ -213,7 +219,7 @@ final class RepeatingRouteTest {
 
 	@Test void followingDistanceMustSeeThroughTheSeam() throws Exception {
 		final Circuit line = new Circuit(20, 0, 1, 2, 5);
-		line.color(1);
+		line.makeExitExclusive();
 		line.through = true;
 		final Vehicle first = line.train(20, 1050);
 		final Vehicle second = line.train(40, 13050);
@@ -348,7 +354,7 @@ final class RepeatingRouteTest {
 		for (boolean signal : new boolean[]{false, true}) for (boolean colored : new boolean[]{false, true}) {
 			final Circuit line = new Circuit(20, signal ? new int[]{0, 1, 2, 5} : new int[]{1, 2, 5});
 			line.through = true;
-			line.color(1);
+			line.makeExitExclusive();
 			if (colored) for (int section : new int[]{8, 0}) {
 				final SignalModification color = new SignalModification(line.nodes[section], line.nodes[section + 1], false);
 				color.putColorToAdd(7);
@@ -383,7 +389,7 @@ final class RepeatingRouteTest {
 		}
 	}
 
-	@Test void aRemoteManualBlockPreventsNewFollowersUntilTheRequestExpires() throws Exception {
+	@Test void aRemoteManualBlockTakesEffectOnceTheSharedGroupClears() throws Exception {
 		final Circuit line = new Circuit(20, 0, 1, 2, 5);
 		line.color(1);
 		line.through = true;
@@ -395,16 +401,35 @@ final class RepeatingRouteTest {
 		dummy.applyModification(group);
 		final Vehicle first = line.train(20, 1050);
 		final Vehicle second = line.train(40, 13050);
-		for (int step = 1; step <= 1324; step++) {
-			// The first train is coming back around to the block still held by the second train.
-			if (step == 1304) dummy.blockRail(LongArrayList.of(11));
+		int clearedAt = 0;
+		for (int step = 1; step <= 3300; step++) {
+			// Renew every 850 ms. A request on a busy group does not preempt a new follower.
+			if (step >= 1304 && (step - 1304) % 17 == 0) dummy.blockRail(LongArrayList.of(11));
 			line.tick();
-			if (step >= 1304) {
+			if (step < 1304) continue;
+			if (step == 1304) {
 				assertTrue(line.active(second, 3));
-				assertTrue(line.rail(1).isPathProtected());
+				assertTrue(line.active(first, 7));
+			}
+			if (clearedAt == 0) {
 				assertFalse(dummy.hasSimpleReservation());
-				assertEquals(step == 1324 ? 7 : 6, line.authority(first).grantedThrough());
+				if (!dummy.isPathProtected()) clearedAt = step;
+			} else {
+				assertFalse(dummy.isPathProtected());
+				assertTrue(line.rail(1).hasSimpleReservation());
 			}
 		}
+		assertTrue(clearedAt > 1304 && clearedAt < 3300);
+		final long firstGrant = line.authority(first).grantedThrough();
+		final long secondGrant = line.authority(second).grantedThrough();
+		// Last renewal at 3293. Twenty steps plus the previous occupancy frame.
+		for (int step = 3301; step <= 3314; step++) {
+			line.tick();
+			assertEquals(step < 3314, dummy.hasSimpleReservation());
+			assertEquals(step == 3314, dummy.isPathProtected());
+		}
+		for (int i = 0; i < 1800; i++) line.tick();
+		assertTrue(line.authority(first).grantedThrough() > firstGrant);
+		assertTrue(line.authority(second).grantedThrough() > secondGrant);
 	}
 }
