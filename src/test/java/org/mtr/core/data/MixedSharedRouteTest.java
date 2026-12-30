@@ -17,10 +17,10 @@ final class MixedSharedRouteTest {
 	@TempDir Path temporaryDirectory;
 	private int trial;
 
-	private enum Colors { NONE, CONNECTED_APPROACHES, SHARED_RAIL_NO_FOLLOWING, CONTINUOUS }
+	enum Colors { NONE, CONNECTED_APPROACHES, SHARED_RAIL_NO_FOLLOWING, CONTINUOUS }
 
 	// P, P' -> A 180 -> B 184 -> X 220 -> Y 300 -> C 400 (closed). The simple service uses only XY.
-	private final class Line {
+	final class Line {
 		final Simulator simulator;
 		final Vehicle leader, follower, simple;
 		final Rail prefix, common, suffix, exit, followerApproach, simpleApproach;

@@ -21,7 +21,7 @@ final class RepeatingRouteTest {
 
 	private int ringTrial;
 
-	private final class Circuit {
+	final class Circuit {
 		final Simulator sim;
 		final int platformStart;
 		final SidingSignalingPlan.Status expectedStatus;

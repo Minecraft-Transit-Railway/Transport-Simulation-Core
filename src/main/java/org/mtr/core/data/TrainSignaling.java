@@ -477,7 +477,7 @@ public final class TrainSignaling {
 			// While those trains still cover AB, nobody from another approach can join behind them on BC.
 			// Example: AB = [2, 3], BC = [1, 2]. Train 3 can follow train 2 across B.
 			final int offset = target.size() - aheadCount;
-			if (offset < 0) return candidate.owner.deny(request, number, Denial.QUEUE_ORDER, null, approach.getFirst());
+			if (offset < 0) return candidate.owner.deny(request, number, Denial.QUEUE_ORDER, null, null);
 			for (int i = 0; i < aheadCount; i++) {
 				if (!target.get(offset + i).directlyFollows(approach.get(i))) return candidate.owner.deny(request, number, Denial.QUEUE_ORDER, null, approach.get(i));
 			}
