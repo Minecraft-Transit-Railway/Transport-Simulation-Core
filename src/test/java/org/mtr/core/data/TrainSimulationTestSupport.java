@@ -4,9 +4,8 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.path.SidingPathFinder;
 import org.mtr.core.simulation.Simulator;
+import org.mtr.core.simulation.SimulatorTestSupport;
 import org.mtr.core.tool.Angle;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.SidingPathInputTest.place;
@@ -26,10 +25,8 @@ final class TrainSimulationTestSupport {
 				new VehicleCar("m_train_mini_cab_2", 10, 2, 0, -5, 1, 0, 1));
 	}
 
-	static void tickSimulator(Simulator simulator, long millis) throws ReflectiveOperationException {
-		final var tick = Simulator.class.getDeclaredMethod("tick", long.class);
-		tick.setAccessible(true);
-		tick.invoke(simulator, millis);
+	static void tickSimulator(Simulator simulator, long millis) {
+		SimulatorTestSupport.step(simulator, millis);
 	}
 
 	static double readVehicleNumber(Vehicle train, String name) {
@@ -47,12 +44,8 @@ final class TrainSimulationTestSupport {
 		throw new AssertionError(name);
 	}
 
-	@SuppressWarnings("unchecked")
-	static ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> trainPositionFrames(Simulator simulator) throws ReflectiveOperationException {
-		final var field = Simulator.class.getDeclaredField("vehiclePositions");
-		field.setAccessible(true);
-		return (ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>)
-				((List<?>) field.get(simulator)).get(TransportMode.TRAIN.ordinal());
+	static ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> trainPositionFrames(Simulator simulator) {
+		return SimulatorTestSupport.trainPositionFrames(simulator);
 	}
 
 	static Position node(int x, int z) { return new Position(x, 0, z); }

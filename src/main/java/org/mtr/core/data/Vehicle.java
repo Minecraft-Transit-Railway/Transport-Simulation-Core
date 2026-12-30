@@ -313,6 +313,14 @@ public class Vehicle extends VehicleSchema {
 		return completedLaps;
 	}
 
+	double headPosition() {
+		return railProgress;
+	}
+
+	double speedMetersPerMillisecond() {
+		return speed;
+	}
+
 	private void beginNextLap(@Nullable MovementAuthority authority) {
 		completedLaps++;
 		if (authority != null) authority.beginNextLap();

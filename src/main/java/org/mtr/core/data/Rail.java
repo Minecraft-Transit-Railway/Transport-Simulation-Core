@@ -20,6 +20,7 @@ import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
 
 import java.io.IOException;
+import java.util.function.BiConsumer;
 
 /**
  * One physical track segment in the world &mdash; the building block every {@link Vehicle}
@@ -520,6 +521,28 @@ public final class Rail extends RailSchema {
 	boolean hasSimpleReservation() {
 		return !preBlockedVehicleIds.isEmpty() || !preBlockedVehicleIdsOld.isEmpty() ||
 				!currentlyBlockedVehicleIds.isEmpty() || !currentlyBlockedVehicleIdsOld.isEmpty();
+	}
+
+	// Inspect the published resources without indexing any new tracks or color groups.
+	void forEachPathResource(BiConsumer<ConflictResource, @Nullable Long> consumer) {
+		if (pathTrack != null) consumer.accept(pathTrack, null);
+		if (pathColorGroups != null) pathColorGroups.long2ObjectEntrySet().forEach(entry -> consumer.accept(entry.getValue(), entry.getLongKey()));
+	}
+
+	interface ReservationConsumer {
+		void accept(boolean previousFrame, BlockReservation state, long color, long vehicleId);
+	}
+
+	// Same order as hasSimpleReservation, including the old frame during admission.
+	void forEachReservation(ReservationConsumer consumer) {
+		preBlockedVehicleIds.long2LongEntrySet().forEach(entry -> consumer.accept(false, BlockReservation.PRE_RESERVE, entry.getLongKey(), entry.getLongValue()));
+		preBlockedVehicleIdsOld.long2LongEntrySet().forEach(entry -> consumer.accept(true, BlockReservation.PRE_RESERVE, entry.getLongKey(), entry.getLongValue()));
+		currentlyBlockedVehicleIds.long2LongEntrySet().forEach(entry -> consumer.accept(false, BlockReservation.CURRENTLY_RESERVE, entry.getLongKey(), entry.getLongValue()));
+		currentlyBlockedVehicleIdsOld.long2LongEntrySet().forEach(entry -> consumer.accept(true, BlockReservation.CURRENTLY_RESERVE, entry.getLongKey(), entry.getLongValue()));
+	}
+
+	void forEachManualRequest(BiConsumer<Long, Long> consumer) {
+		if (manualBlockCooldown > 0) for (long color : manualBlockColors) consumer.accept(color, manualBlockCooldown);
 	}
 
 	boolean isBlocked(long vehicleId, BlockReservation blockReservation) {

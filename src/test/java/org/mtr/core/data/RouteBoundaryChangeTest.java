@@ -18,7 +18,7 @@ final class RouteBoundaryChangeTest {
 	private int trial;
 	private static final int A = 210, X = 330, B = 450, C = 1080, LENGTH = 40;
 
-	private final class Line {
+	final class Line {
 		final Simulator simulator = new Simulator("line", new String[]{"line"}, directory.resolve("network" + trial++), false);
 		final Vehicle first, second, third;
 		final double secondOffset, thirdOffset;

@@ -533,58 +533,67 @@ public class Simulator extends Data implements Utilities {
 	 * @param millisElapsed the number of milliseconds since the last tick
 	 */
 	private void tick(long millisElapsed) {
+		try {
+			step(millisElapsed);
+		} catch (Throwable e) {
+			log.fatal("", e);
+		}
+	}
+
+	ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> trainPositionFrames() {
+		return vehiclePositions.get(TransportMode.TRAIN.ordinal());
+	}
+
+	// Advance exactly once. The caller decides how a failed step should be reported.
+	void step(long millisElapsed) {
 		lastMillis = getCurrentMillis();
 		setCurrentMillis(lastMillis + millisElapsed);
 		currentPassengerDirectionsRequests = 0;
 
-		try {
-			vehiclePositions.forEach(vehiclePositionsForTransportMode -> {
-				if (!vehiclePositionsForTransportMode.isEmpty()) {
-					vehiclePositionsForTransportMode.removeFirst();
-				}
-				vehiclePositionsForTransportMode.add(new Object2ObjectAVLTreeMap<>());
-			});
-
-			final Client[] clientsSnapshot = clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]);
-			rails.forEach(rail -> rail.tick1(clientsSnapshot));
-			rails.forEach(rail -> rail.tick2(millisElapsed));
-			depots.forEach(Depot::tick);
-
-			// Try setting a siding's default path data
-			// If a siding doesn't have a rail associated with it, it should be removed from the data set
-			if (sidings.removeIf(Siding::tick)) {
-				sync();
+		vehiclePositions.forEach(vehiclePositionsForTransportMode -> {
+			if (!vehiclePositionsForTransportMode.isEmpty()) {
+				vehiclePositionsForTransportMode.removeFirst();
 			}
+			vehiclePositionsForTransportMode.add(new Object2ObjectAVLTreeMap<>());
+		});
 
-			// Preserve the previous tick's result while sidings are simulated. Without this one-tick
-			// hand-off, a depot that happens to be iterated before the stalled train cannot observe the
-			// congestion and may dispatch another vehicle into the same route.
-			previouslyJammedRouteIds.clear();
-			previouslyJammedRouteIds.addAll(jammedRouteIds);
-			jammedRouteIds.clear();
-			trainSignaling.forEachSidingInSimulationOrder(siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
-			clients.forEach(client -> client.sendUpdates(this));
+		final Client[] clientsSnapshot = clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]);
+		rails.forEach(rail -> rail.tick1(clientsSnapshot));
+		rails.forEach(rail -> rail.tick2(millisElapsed));
+		depots.forEach(Depot::tick);
 
-			if (autoSave) {
-				save(true);
-				autoSave = false;
-			}
-
-			lifts.forEach(lift -> lift.tick(millisElapsed));
-			landmarks.forEach(Landmark::tick);
-			homes.forEach(Home::tick);
-
-			// Process queued runs
-			queuedRuns.process(Runnable::run);
-
-			// Directions
-			directionsFinder.tick();
-
-			// Process messages
-			messageQueueC2S.process(queueObject -> queueObject.runCallback(OperationProcessor.process(queueObject.key, queueObject.data, this)));
-		} catch (Throwable e) {
-			log.fatal("", e);
+		// Try setting a siding's default path data
+		// If a siding doesn't have a rail associated with it, it should be removed from the data set
+		if (sidings.removeIf(Siding::tick)) {
+			sync();
 		}
+
+		// Preserve the previous tick's result while sidings are simulated. Without this one-tick
+		// hand-off, a depot that happens to be iterated before the stalled train cannot observe the
+		// congestion and may dispatch another vehicle into the same route.
+		previouslyJammedRouteIds.clear();
+		previouslyJammedRouteIds.addAll(jammedRouteIds);
+		jammedRouteIds.clear();
+		trainSignaling.forEachSidingInSimulationOrder(siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
+		clients.forEach(client -> client.sendUpdates(this));
+
+		if (autoSave) {
+			save(true);
+			autoSave = false;
+		}
+
+		lifts.forEach(lift -> lift.tick(millisElapsed));
+		landmarks.forEach(Landmark::tick);
+		homes.forEach(Home::tick);
+
+		// Process queued runs
+		queuedRuns.process(Runnable::run);
+
+		// Directions
+		directionsFinder.tick();
+
+		// Process messages
+		messageQueueC2S.process(queueObject -> queueObject.runCallback(OperationProcessor.process(queueObject.key, queueObject.data, this)));
 	}
 
 	private void save(boolean autoSave) {

@@ -6,6 +6,7 @@ import org.mtr.core.data.TrainSignaling.RouteLockUse;
 import org.mtr.core.tool.Utilities;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 public class VehiclePosition {
 
@@ -21,12 +22,13 @@ public class VehiclePosition {
 
 	// Only route admission may disregard the exact occurrences ahead of the applicant.
 	// The distance query below must always see their actual bodies.
-	boolean blocksAdmission(double length, long vehicleId, List<RouteLockUse> predecessors) {
+	@Nullable
+	BlockedSegment admissionBlocker(double length, long vehicleId, List<RouteLockUse> predecessors) {
 		for (final BlockedSegment segment : blockedSegments) {
 			if (segment.id == vehicleId || !Utilities.isIntersecting(0, length, segment.startDistance, segment.endDistance)) continue;
-			if (segment.use == null || !predecessors.contains(segment.use)) return true;
+			if (segment.use == null || !predecessors.contains(segment.use)) return segment;
 		}
-		return false;
+		return null;
 	}
 
 	public double getClosestOverlap(double startDistance, double endDistance, boolean reversePositions, long id) {
@@ -47,6 +49,10 @@ public class VehiclePosition {
 		return valueSet ? closestOverlap : -1;
 	}
 
-	private record BlockedSegment(double startDistance, double endDistance, long id, @Nullable RouteLockUse use) {
+	void forEachSegment(Consumer<BlockedSegment> consumer) {
+		blockedSegments.forEach(consumer);
+	}
+
+	record BlockedSegment(double startDistance, double endDistance, long id, @Nullable RouteLockUse use) {
 	}
 }
