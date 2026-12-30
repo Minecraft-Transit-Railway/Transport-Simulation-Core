@@ -608,7 +608,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		final int departureIndex;
 		if (vehiclePositions != null && signalingPlan != null && signalingPlan.routes() != null &&
 				transportMode == TransportMode.TRAIN && data instanceof Simulator simulator) {
-			request = selectPathDeparture(simulator, depot, millisElapsed);
+			request = selectPathDeparture(simulator, depot, vehicle, millisElapsed);
 			waitingDeparture = null;
 			if (request == null) return;
 			departureIndex = request.departureIndex;
@@ -623,7 +623,10 @@ public final class Siding extends SidingSchema implements Utilities {
 			return;
 		}
 		final long scheduledMillis = request == null ? departures.getLong(departureIndex) : request.scheduledMillis;
-		if (!vehicle.tryStartUp(departureIndex, scheduledMillis, vehiclePositions) && request != null) waitingDeparture = request;
+		if (!vehicle.tryStartUp(departureIndex, scheduledMillis, vehiclePositions) && request != null) {
+			waitingDeparture = request;
+			if (data instanceof Simulator simulator) simulator.trainSignaling.reportWaitingDeparture(vehicle, false);
+		}
 	}
 
 	private record WaitingDeparture(int departureIndex, long scheduledMillis, long timetableOffset, long repeatInterval, boolean realTime) {
@@ -632,7 +635,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	// Select the most recent occurrence, including across midnight. A new request must have
 	// actually fallen in this tick's (now - millisElapsed, now] window. Never replay missed slots.
 	@Nullable
-	private WaitingDeparture selectPathDeparture(Simulator simulator, Depot depot, long millisElapsed) {
+	private WaitingDeparture selectPathDeparture(Simulator simulator, Depot depot, Vehicle vehicle, long millisElapsed) {
 		final long repeatInterval = getRepeatInterval(MILLIS_PER_DAY);
 		if (departures.isEmpty() || repeatInterval <= 0) return null;
 		final long now = simulator.getCurrentMillis();
@@ -648,7 +651,12 @@ public final class Siding extends SidingSchema implements Utilities {
 
 		// Past half the period, circularDifference would interpret a late vehicle as early.
 		final long maxDelay = Math.min(MAX_DISPATCH_DELAY_MILLIS, repeatInterval / 2);
-		if (age >= maxDelay) return null;
+		if (age >= maxDelay) {
+			if (waitingDeparture != null && now - waitingDeparture.scheduledMillis >= maxDelay) {
+				simulator.trainSignaling.reportWaitingDeparture(vehicle, true);
+			}
+			return null;
+		}
 
 		// setGameTime rewrites the timetable. Compare the slot relative to game midnight
 		// without refreshing the original deadline at every clock correction.

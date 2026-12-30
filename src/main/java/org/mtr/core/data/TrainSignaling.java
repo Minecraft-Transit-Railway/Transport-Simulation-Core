@@ -44,11 +44,16 @@ public final class TrainSignaling {
 		void granted(MovementAuthority authority, Request request, long firstExit);
 		void released(RouteLockUse use, int fromSection, int toSection, boolean cancelled);
 		void protectedRail(Vehicle vehicle, Rail rail);
+		void waitingDeparture(Vehicle vehicle, boolean expired);
 	}
 
 	void setObserver(@Nullable Observer observer) {
 		if (observer != null && this.observer != null) throw new IllegalStateException("Train signaling is already being observed");
 		this.observer = observer;
+	}
+
+	void reportWaitingDeparture(Vehicle vehicle, boolean expired) {
+		if (observer != null) observer.waitingDeparture(vehicle, expired);
 	}
 
 	void forEachQueue(Consumer<List<RouteLockUse>> consumer) {
