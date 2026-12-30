@@ -322,6 +322,8 @@ public final class Rail extends RailSchema {
 	}
 
 	public void tick1(Client[] clients) {
+		// All rails finish tick1 before any manual requests are applied in tick2.
+		if (pathColorGroups != null) for (final ConflictResource group : pathColorGroups.values()) group.manualBlockRequested = false;
 		final boolean needsUpdate = preBlockedVehicleIdsChanged || currentlyBlockedVehicleIdsChanged || preBlockedVehicleIds.size() != preBlockedVehicleIdsOld.size() || currentlyBlockedVehicleIds.size() != currentlyBlockedVehicleIdsOld.size();
 		for (final Client client : clients) {
 			if (closeTo(client.getPosition(), client.getUpdateRadius())) {
@@ -348,7 +350,8 @@ public final class Rail extends RailSchema {
 			if (isNotBlocked(preBlockedVehicleIds, 0) && isNotBlocked(currentlyBlockedVehicleIds, 0) && isNotBlocked(preBlockedVehicleIdsOld, 0) && isNotBlocked(currentlyBlockedVehicleIdsOld, 0)) {
 				manualBlockColors.forEach(color -> {
 					final ConflictResource group = pathColorGroups == null ? null : pathColorGroups.get(color);
-					if (group == null || !group.isHeld()) reserveRail(0, color, new ObjectOpenHashSet<>(), this, true);
+					if (group != null && group.isHeld()) group.manualBlockRequested = true;
+					else reserveRail(0, color, new ObjectOpenHashSet<>(), this, true);
 				});
 			}
 			manualBlockCooldown = Math.max(0, manualBlockCooldown - millisElapsed);
@@ -467,9 +470,10 @@ public final class Rail extends RailSchema {
 	}
 
 	// Fixed topology. Materialize only colors touched by a published route.
-	void indexRouteResources(Map<ConflictResource, Integer> lastSections, int index) {
+	// Always index the complete route. Return false on a repeated rail or a separated visit to a group.
+	boolean indexRouteResources(Map<ConflictResource, Integer> lastSections, int index) {
 		if (pathTrack == null) pathTrack = new ConflictResource();
-		lastSections.put(pathTrack, index);
+		boolean singleVisit = lastSections.put(pathTrack, index) == null;
 		for (final long color : signalColors) {
 			if (pathColorGroups == null || !pathColorGroups.containsKey(color)) {
 				final ConflictResource group = new ConflictResource();
@@ -484,8 +488,10 @@ public final class Rail extends RailSchema {
 					pending.addAll(rail.connectedRails2);
 				}
 			}
-			lastSections.put(pathColorGroups.get(color), index);
+			final Integer previous = lastSections.put(pathColorGroups.get(color), index);
+			if (previous != null && previous != index - 1) singleVisit = false;
 		}
+		return singleVisit;
 	}
 
 	boolean hasSignalColors() {

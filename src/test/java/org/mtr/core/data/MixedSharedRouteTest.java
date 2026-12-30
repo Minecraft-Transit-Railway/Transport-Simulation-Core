@@ -17,7 +17,7 @@ final class MixedSharedRouteTest {
 	@TempDir Path temporaryDirectory;
 	private int trial;
 
-	private enum Colors { NONE, CONNECTED_APPROACHES, SHARED_RAIL }
+	private enum Colors { NONE, CONNECTED_APPROACHES, SHARED_RAIL_NO_FOLLOWING, CONTINUOUS }
 
 	// P, P' -> A 180 -> B 184 -> X 220 -> Y 300 -> C 400 (closed). The simple service uses only XY.
 	private final class Line {
@@ -64,7 +64,12 @@ final class MixedSharedRouteTest {
 				color(node(130, 8), node(180, 0));
 				color(node(130, 8), node(220, 0));
 				color(node(130, 24), node(220, 0));
-			} else if (colors == Colors.SHARED_RAIL) {
+			} else if (colors == Colors.CONTINUOUS) {
+				color(node(184, 0), node(220, 0));
+				color(node(220, 0), node(300, 0));
+				color(node(130, 24), node(220, 0));
+			} else if (colors == Colors.SHARED_RAIL_NO_FOLLOWING) {
+				simulator.movingBlockEntrances.remove(new SignalLocation(node(184, 0), Angle.E));
 				color(node(220, 0), node(300, 0));
 			}
 			followerApproach = Data.tryGet(simulator.positionsToRail, node(130, 8), node(180, 0));
@@ -77,7 +82,7 @@ final class MixedSharedRouteTest {
 			simpleOffset = offset(simple);
 			followerOffset = offset(follower);
 			assertTrue(follower.getVehicleExtraData().immutablePath.stream().anyMatch(section -> section.getRail() == prefix));
-			assertEquals(colors == Colors.SHARED_RAIL, common.hasSignalColors());
+			assertEquals(colors == Colors.SHARED_RAIL_NO_FOLLOWING || colors == Colors.CONTINUOUS, common.hasSignalColors());
 		}
 
 		void color(Position from, Position to) {
@@ -279,8 +284,8 @@ final class MixedSharedRouteTest {
 		}
 	}
 
-	@Test void colorOnTheSharedRailKeepsThePbsRouteExclusiveEvenAfterTheGroupClears() throws Exception {
-		final Line line = new Line(18050, Colors.SHARED_RAIL);
+	@Test void aDisabledEntranceKeepsTheRouteExclusiveEvenAfterTheGroupClears() throws Exception {
+		final Line line = new Line(18050, Colors.SHARED_RAIL_NO_FOLLOWING);
 		line.advanceTo(784);
 		assertTrue(line.simpleBrakingEnd() < 220);
 		assertFalse(line.common.hasSimpleReservation());
@@ -301,5 +306,25 @@ final class MixedSharedRouteTest {
 		assertEquals(1, line.authority().grantedThrough());
 		line.tick();
 		line.assertClosing();
+	}
+	@Test void reacquiringAContinuousGroupProtectsTheOtherApproachUntilTheLastTailClears() throws Exception {
+		for (boolean simpleFirst : new boolean[]{false, true}) {
+			final Line line = new Line(26100, Colors.CONTINUOUS);
+			line.orderSidings(simpleFirst);
+			line.advanceTo(783);
+			assertTrue(line.head(line.leader) - 40 > 300);
+			assertFalse(line.simpleApproach.isPathProtected());
+			line.tick();
+			line.assertClosing();
+			while (line.step < 1200 && line.head(line.follower) < 340) {
+				assertTrue(line.simpleApproach.isPathProtected());
+				assertFalse(line.common.hasSimpleReservation());
+				line.tick();
+			}
+			assertTrue(line.head(line.follower) >= 340);
+			assertFalse(line.simpleApproach.isPathProtected());
+			line.tick();
+			assertTrue(line.simpleApproach.hasSimpleReservation());
+		}
 	}
 }

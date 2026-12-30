@@ -20,6 +20,10 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 			return forcedStop ? null : endpoints;
 		}
 
+		boolean continuesColorTo(@Nullable RouteBlock next, TrainSignaling.ConflictResource group) {
+			return next != null && rails.getLast().hasPathColorGroup(group) && next.rails.getFirst().hasPathColorGroup(group);
+		}
+
 		// The same directed entrance fixes the direction of every successive rail.
 		// Distances along the two siding paths can differ by an arbitrary offset.
 		boolean sameRails(RouteBlock other) {
@@ -51,6 +55,7 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 		final int restart = layout.repeatStartIndex();
 		final boolean repeats = layout.repeatEndIndex() > 0;
 		final double repeatLength = layout.repeatLength();
+		boolean singleVisitPerResource = true;
 		int firstRepeatedBlock = -1;
 		SignalLocation entrance = null;
 		for (int step = 0; step < (repeats ? count + count - restart : count); step++) {
@@ -63,18 +68,19 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 			final SignalLocation exit = new SignalLocation(to, rail.getStartAngle(to).getOpposite());
 			final int next = index + 1 == count && repeats ? restart : index + 1;
 			final boolean forcedStop = next == count || path.isOppositeRail(layout.path().get(next));
-			rail.indexRouteResources(lastSections, rails.size());
+			if (!rail.indexRouteResources(lastSections, rails.size())) singleVisitPerResource = false;
 			rails.add(rail);
 			if (!forcedStop && !simulator.pathSignals.contains(exit)) continue;
 			final boolean virtualEntrance = !simulator.pathSignals.contains(entrance);
-			// First sharing trial: ordinary forward routes, each rail once, no color exemptions.
+			// A repeated rail or a separated second visit to the same group excludes the entire block.
 			final boolean allowsFollowing = !virtualEntrance && !forcedStop && simulator.movingBlockEntrances.contains(entrance) &&
-					rails.stream().noneMatch(Rail::hasSignalColors) && lastSections.size() == rails.size();
+					singleVisitPerResource;
 			blocks.add(new RouteBlock(new EndpointPair(entrance, virtualEntrance, exit), step, forcedStop, allowsFollowing, List.copyOf(rails), Map.copyOf(lastSections)));
 			if (step >= count) break;
 			if (repeats && index >= restart && firstRepeatedBlock < 0) firstRepeatedBlock = blocks.size();
 			rails.clear();
 			lastSections.clear();
+			singleVisitPerResource = true;
 			entrance = forcedStop ? null : exit;
 		}
 		if (blocks.isEmpty() || repeats && (firstRepeatedBlock < 0 || firstRepeatedBlock == blocks.size() || !(repeatLength > 0))) {

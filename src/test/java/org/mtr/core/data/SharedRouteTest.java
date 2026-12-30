@@ -236,15 +236,17 @@ final class SharedRouteTest {
 		}
 	}
 
-	@Test void aColoredRouteRemainsExclusiveEvenWithTheEntranceEnabled() throws Exception {
-		final Line line = new Line(true, false, Layout.COLORED);
-		line.advance(640);
-		final var second = line.authority(line.follower);
-		assertTrue(line.head(line.leader) - LENGTH > 330);
-		assertEquals(2, second.grantedThrough());
-		assertFalse(second.tryNextBlock());
-		line.advance(120);
-		assertTrue(second.grantedThrough() >= 3);
+	@Test void aSingleColorVisitRequiresAnEnabledEntranceToFollow() throws Exception {
+		for (boolean enabled : new boolean[]{false, true}) {
+			final Line line = new Line(enabled, false, Layout.COLORED);
+			line.advance(640);
+			final var second = line.authority(line.follower);
+			assertTrue(line.head(line.leader) - LENGTH > 330);
+			assertEquals(enabled ? 4 : 2, second.grantedThrough());
+			if (!enabled) assertFalse(second.tryNextBlock());
+			line.advance(120);
+			assertTrue(second.grantedThrough() >= 3);
+		}
 	}
 
 	@Test void aReassignedPrefixBlocksReentryAndSuccessfulAdmissionRestoresIt() throws Exception {

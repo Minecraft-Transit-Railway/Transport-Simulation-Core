@@ -59,10 +59,25 @@ public final class TrainSignaling {
 	}
 
 	// Normal forward motion only. Never turn a swept interval into a legacy reservation.
-	void protectSimpleTrain(VehicleExtraData data, double previousHead, double head, double brakingDistance) {
+	void protectSimpleTrain(Vehicle vehicle, double previousHead, double head, double brakingDistance) {
 		if (!collectingSimpleTrains || pathBasedSidings.isEmpty() && runs.isEmpty()) return;
-		final double start = Math.max(0, previousHead - data.getTotalVehicleLength());
+		final VehicleExtraData data = vehicle.getVehicleExtraData();
+		double start = Math.max(0, previousHead - data.getTotalVehicleLength());
 		final double end = Math.max(head, Math.min(head + brakingDistance, data.getStoppingPoint()));
+		if (vehicle.completedLaps() > 0) {
+			final double restart = data.immutablePath.get(data.getRepeatIndex1()).getStartDistance();
+			final double lap = data.getTotalDistance() - restart;
+			// Express the previous tail in the head's current lap, never on the siding approach.
+			if (head < previousHead) start -= lap;
+			if (start < restart) {
+				protectSimpleTrainInterval(data, Math.max(restart, start + lap), data.getTotalDistance());
+				start = restart;
+			}
+		}
+		protectSimpleTrainInterval(data, start, end);
+	}
+
+	private void protectSimpleTrainInterval(VehicleExtraData data, double start, double end) {
 		final int size = data.getRepeatIndex2() > 0 ? data.getRepeatIndex2() : data.immutablePath.size();
 		final int first = Math.max(0, Utilities.getIndexFromConditionalList(data.immutablePath, start));
 		for (int i = first; i < size; i++) {
@@ -79,6 +94,7 @@ public final class TrainSignaling {
 	static final class ConflictResource {
 		// A released prefix can be reassigned while the old route is still active.
 		private @Nullable RouteLockUse lastUse;
+		boolean manualBlockRequested;
 
 		boolean isHeld() {
 			return lastUse != null && lastUse.firstUnreleasedSection <= lastUse.block.lastSectionByResource().get(this);
@@ -111,7 +127,7 @@ public final class TrainSignaling {
 		}
 
 		private double endDistance(int sectionIndex) {
-			return owner.layout.railEndDistance(firstRailOrdinal() + sectionIndex, owner.completedLaps);
+			return owner.layout.railEndDistance(firstRailOrdinal() + sectionIndex, owner.vehicle.completedLaps());
 		}
 
 		private double waitingPosition(double previousLimit) {
@@ -122,9 +138,16 @@ public final class TrainSignaling {
 			return Math.max(limit, endDistance(block.rails().size() - 1) - (block.forcedStop() ? 0 : SIGNAL_SETBACK_METERS));
 		}
 
+		// Check this actual visit, including its own approach and next exit.
+		private boolean colorCrossesBoundary(ConflictResource resource) {
+			final long number = exitBoundarySequenceNumber;
+			return (number > 1 && owner.routes.endingAt(number - 1).continuesColorTo(block, resource)) ||
+					block.continuesColorTo(owner.routes.endingAt(number + 1), resource);
+		}
+
 		boolean tailClearsEntryFor(RouteLockUse joining) {
 			final long first = firstRailOrdinal();
-			final double entrance = first == 0 ? owner.layout.path().getFirst().getStartDistance() : owner.layout.railEndDistance(first - 1, owner.completedLaps);
+			final double entrance = first == 0 ? owner.layout.path().getFirst().getStartDistance() : owner.layout.railEndDistance(first - 1, owner.vehicle.completedLaps());
 			final double tail = owner.committedTailPosition;
 			if (tail >= entrance + FOLLOWING_GAP_METERS) return true;
 			if (tail < entrance) return false;
@@ -163,7 +186,7 @@ public final class TrainSignaling {
 				siding.getVehicleById(vehicle.getId()) != vehicle || runs.containsKey(vehicle)) {
 			throw new IllegalStateException("Vehicle needs a fresh run on its published PBS path");
 		}
-		final MovementAuthority authority = new MovementAuthority(plan, vehicle.getId(), data);
+		final MovementAuthority authority = new MovementAuthority(plan, vehicle);
 		runs.put(vehicle, authority);
 		return authority;
 	}
@@ -181,19 +204,19 @@ public final class TrainSignaling {
 
 		private final RouteSequence routes;
 		private final VehiclePathLayout layout;
-		private final long vehicleId;
+		private final Vehicle vehicle;
 		private final double trainLength;
 		private final ObjectArrayList<RouteLockUse> activeUses = new ObjectArrayList<>();
 		private long grantedThrough;
-		private long completedLaps;
 		private double waitingPosition;
 		private double reportedHeadPosition;
 		// Admission sees one tail snapshot for the whole PBS phase, even for trains already simulated.
 		private double committedTailPosition;
 		private boolean closed;
 
-		private MovementAuthority(SidingSignalingPlan plan, long vehicleId, VehicleExtraData data) {
-			this.vehicleId = vehicleId;
+		private MovementAuthority(SidingSignalingPlan plan, Vehicle vehicle) {
+			this.vehicle = vehicle;
+			final VehicleExtraData data = vehicle.getVehicleExtraData();
 			routes = plan.routes();
 			layout = plan.vehiclePath();
 			trainLength = data.getTotalVehicleLength();
@@ -201,12 +224,7 @@ public final class TrainSignaling {
 			committedTailPosition = reportedHeadPosition - trainLength;
 		}
 
-		// A local path index names a different occurrence after the head crosses the seam.
-		long currentRailOrdinal(int pathIndex) { return pathIndex + completedLaps * layout.railsPerLap(); }
-		long completedLaps() { return completedLaps; }
-
 		void beginNextLap() {
-			completedLaps++;
 			// Change coordinates only. The admission snapshot still refers to the previous simulation step.
 			reportedHeadPosition -= layout.repeatLength();
 			committedTailPosition -= layout.repeatLength();
@@ -295,15 +313,20 @@ public final class TrainSignaling {
 				if (!activeRouteLocks.canAppend(previous, use, predecessors)) return false;
 				for (final Rail rail : block.rails()) {
 					if (rail.hasSimpleReservation() || simulator.anyTrainPositionMatches(rail.getPosition1(), rail.getPosition2(),
-							positions -> positions.blocksAdmission(rail.railMath.getLength(), vehicleId, predecessors))) return false;
+							positions -> positions.blocksAdmission(rail.railMath.getLength(), vehicle.getId(), predecessors))) return false;
 				}
 				for (final ConflictResource resource : block.lastSectionByResource().keySet()) {
 					if (simpleTrainProtection.contains(resource)) return false;
 					RouteLockUse holder = pendingResources.put(resource, use);
 					if (holder == null && resource.isHeld()) holder = resource.lastUse;
-					if (holder == null || predecessors.contains(holder)) continue;
+					if (holder == null || predecessors.contains(holder)) {
+						// Do not admit another train while a manual block is waiting for the current users to clear.
+						if (resource.manualBlockRequested) return false;
+						if (holder != null && (holder.colorCrossesBoundary(resource) || use.colorCrossesBoundary(resource))) return false;
+						continue;
+					}
 					if (turnback && heldUnderTrain(holder, resource)) continue;
-					if (holder != previous || !continuesColorGroup(holder.block, block, resource)) return false;
+					if (holder != previous || !holder.block.continuesColorTo(block, resource)) return false;
 				}
 				pending.add(use);
 				previous = use;
@@ -327,12 +350,6 @@ public final class TrainSignaling {
 			if (activeRouteLocks.sequenceFor(holder).size() > 1) return false;
 			final int index = holder.block.lastSectionByResource().get(resource);
 			return holder.endDistance(index) > reportedHeadPosition - trainLength;
-		}
-
-		// A continuous color reservation crosses the signal without a second acquisition.
-		private boolean continuesColorGroup(RouteBlock previous, RouteBlock next, ConflictResource resource) {
-			return previous.rails().getLast().hasPathColorGroup(resource) &&
-					next.rails().getFirst().hasPathColorGroup(resource);
 		}
 
 		// The head advances by one train length when a granted turnback takes effect.

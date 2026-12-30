@@ -23,6 +23,7 @@ final class RepeatingRouteTest {
 	private final class Circuit {
 		final Simulator sim;
 		final int platformStart;
+		final SidingSignalingPlan.Status expectedStatus;
 		final Position[] nodes;
 		final Angle[] directions = {Angle.E, Angle.E, Angle.E, Angle.S, Angle.W, Angle.W, Angle.N, Angle.E, Angle.E, Angle.E};
 		final Platform platform;
@@ -33,6 +34,7 @@ final class RepeatingRouteTest {
 		Circuit(int platformLength, int... signals) {
 			sim = new Simulator("line", new String[]{"line"}, temporaryDirectory.resolve("ring" + ringTrial++), false);
 			platformStart = 240 - platformLength;
+			expectedStatus = signals.length == 0 ? SidingSignalingPlan.Status.SIMPLE : SidingSignalingPlan.Status.PATH_BASED;
 			nodes = new Position[]{node(240), node(295), node(500), new Position(550, 0, 50), new Position(500, 0, 100),
 					new Position(140, 0, 100), new Position(90, 0, 50), node(140), node(platformStart), node(240)};
 			for (int i = 0; i < 8; i++) {
@@ -114,7 +116,7 @@ final class RepeatingRouteTest {
 			siding.generateRoute(platform, repeat ? null : terminal, 1, 0);
 			for (int i = 0; i < 100 && siding.getSignalingPlan() == null; i++) siding.tick();
 			assertNotNull(siding.getSignalingPlan());
-			assertEquals(SidingSignalingPlan.Status.PATH_BASED, siding.getSignalingPlan().status());
+			assertEquals(expectedStatus, siding.getSignalingPlan().status());
 			siding.startGeneratingDepartures();
 			assertTrue(siding.addDeparture(departure));
 			siding.simulateVehicles(50, null);
@@ -150,6 +152,28 @@ final class RepeatingRouteTest {
 				}
 			}
 			return false;
+		}
+
+		// Only the colored dummy link connects the two services. Their trains never share a rail.
+		void connectRemoteSiding(Position from, Position to) {
+			final Position start = new Position(0, 0, -40);
+			final Position end = new Position(80, 0, -40);
+			TrainSimulationTestSupport.approach(sim, -40);
+			TrainSimulationTestSupport.connect(sim, new Position(130, 0, -40), node(1080));
+			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(1080, 1120, false));
+			TrainSimulationTestSupport.connect(sim, start, from);
+			sim.pathSignals.add(new SignalLocation(end, Angle.E));
+			for (Position[] pair : new Position[][]{{start, end}, {start, from}, {from, to}}) {
+				final SignalModification color = new SignalModification(pair[0], pair[1], false);
+				color.putColorToAdd(7);
+				Data.tryGet(sim.positionsToRail, pair[0], pair[1]).applyModification(color);
+			}
+		}
+
+		Vehicle remoteTrain(int departureStep) throws Exception {
+			final Vehicle train = TrainSimulationTestSupport.schedule(sim, -40, 1000L + 50L * departureStep, 130, 1120);
+			train.simulate(50, trainPositionFrames(sim), null);
+			return train;
 		}
 
 		void tick() throws Exception { TrainSimulationTestSupport.tickSimulator(sim, 50); }
@@ -201,7 +225,7 @@ final class RepeatingRouteTest {
 		assertEquals(47, line.position(first), 1E-6);
 		assertEquals(line.circumference - 1, line.position(second), 1E-6);
 		for (int i = 0; i < 2100; i++) line.tick();
-		assertTrue(line.authority(second).completedLaps() >= 1);
+		assertTrue(second.completedLaps() >= 1);
 	}
 
 	@Test void aFiniteRunCanFollowTheThirdPassAndLeaveAtTheJunction() throws Exception {
@@ -216,7 +240,7 @@ final class RepeatingRouteTest {
 			if (line.active(loop, 8) && line.active(finite, 2)) {
 				assertTrue(line.sharing(loop, finite));
 				assertEquals(2, line.authority(finite).grantedThrough());
-				assertEquals(2, line.authority(loop).completedLaps());
+				assertEquals(2, loop.completedLaps());
 				joined = true;
 			}
 			if (joined && line.authority(finite).grantedThrough() > 2) {
@@ -239,5 +263,148 @@ final class RepeatingRouteTest {
 		assertEquals(0, line.position(first), 1E-6);
 		assertFalse(line.authority(first).tryNextBlock());
 		assertFalse(line.rail(0).isPathProtected());
+	}
+
+	@Test void simpleTrainReportsThePreviousLapInsteadOfTheDepotApproach() throws Exception {
+		final Circuit line = new Circuit(20);
+		line.color(7);
+		final Vehicle train = line.train(20, 1050);
+		int returns = 0;
+		for (int i = 0; i < 3500; i++) {
+			final double before = line.head(train);
+			line.tick();
+			if (line.head(train) >= before) continue;
+			returns++;
+			assertEquals(returns, train.completedLaps());
+			final var frame = trainPositionFrames(line.sim).getLast();
+			final var tail = Data.tryGet(frame, line.nodes[7], line.nodes[8]);
+			assertNotNull(tail);
+			assertEquals(60 + line.position(train), tail.getClosestOverlap(0, 80, false, -1), 1E-5);
+			assertNull(Data.tryGet(frame, new Position(80, 0, 20), line.nodes[8]));
+			line.tick(); // The old reservation alone would hide the loss on the wrap step.
+			assertTrue(line.rail(7).isBlocked(-1, Rail.BlockReservation.DO_NOT_RESERVE));
+		}
+		assertTrue(returns >= 2);
+	}
+
+	@Test void remoteColorFollowsTheRealTailOnly() throws Exception {
+		for (boolean onLoop : new boolean[]{true, false}) {
+			final Circuit line = new Circuit(20);
+			line.connectRemoteSiding(onLoop ? line.nodes[7] : new Position(80, 0, 20), line.nodes[8]);
+			final Vehicle train = line.train(20, 1050);
+			final Vehicle remote = line.remoteTrain(1711);
+			for (int step = 1; step <= 1800; step++) {
+				line.tick();
+				if (step == 1711) {
+					assertEquals(1, train.completedLaps());
+					assertTrue(line.position(train) < 20);
+					assertEquals(onLoop, line.authority(remote) == null);
+				}
+				if (onLoop && train.completedLaps() > 0 && line.position(train) < 20) assertNull(line.authority(remote));
+			}
+			assertNotNull(line.authority(remote));
+		}
+	}
+
+	@Test void simpleRestartWaitsAtTheSeamForAnExistingRemoteLock() throws Exception {
+		final Circuit line = new Circuit(60);
+		line.connectRemoteSiding(line.nodes[1], line.nodes[0]);
+		final Vehicle train = line.train(20, 1050);
+		final Vehicle remote = line.remoteTrain(1597);
+		boolean waited = false;
+		for (int step = 1; step <= 1900; step++) {
+			line.tick();
+			if (step == 1597) assertNotNull(line.authority(remote));
+			if (line.rail(0).isPathProtected()) {
+				assertEquals(0, train.completedLaps());
+				assertEquals(line.circumference, line.position(train), 1E-7);
+				if (step > 1707) waited = true;
+			}
+		}
+		assertTrue(waited);
+		assertEquals(1, train.completedLaps());
+		assertTrue(line.position(train) > 0);
+	}
+
+	@Test void simpleRestartProtectsTheFirstRailInTheSameStepWithoutDwell() throws Exception {
+		final Circuit line = new Circuit(20);
+		line.through = true;
+		line.connectRemoteSiding(line.nodes[1], line.nodes[0]);
+		final Vehicle train = line.train(20, 1050);
+		final Vehicle remote = line.remoteTrain(1516);
+		for (int step = 1; step <= 1750; step++) {
+			line.tick();
+			if (step == 1516) {
+				assertEquals(1, train.completedLaps());
+				assertTrue(line.position(train) > 0 && line.position(train) < 0.01);
+			}
+			// 55 m first rail + 40 m train length.
+			if (train.completedLaps() > 0 && line.position(train) < 95) assertNull(line.authority(remote));
+		}
+		assertNotNull(line.authority(remote));
+	}
+
+	@Test void onlyARealBoundaryCutsAContinuousColorAtTheSeam() throws Exception {
+		for (boolean signal : new boolean[]{false, true}) for (boolean colored : new boolean[]{false, true}) {
+			final Circuit line = new Circuit(20, signal ? new int[]{0, 1, 2, 5} : new int[]{1, 2, 5});
+			line.through = true;
+			line.color(1);
+			if (colored) for (int section : new int[]{8, 0}) {
+				final SignalModification color = new SignalModification(line.nodes[section], line.nodes[section + 1], false);
+				color.putColorToAdd(7);
+				line.rail(section).applyModification(color);
+			}
+			final Vehicle first = line.train(20, 1050);
+			final Vehicle second = line.train(40, 13050);
+			double closest = Double.POSITIVE_INFINITY;
+			for (int step = 1; step <= 5700; step++) {
+				if (step > 2000 && step < 4200) line.rail(1).blockRail(LongArrayList.of(11));
+				line.tick();
+				final double a = line.position(first), b = line.position(second);
+				if (a >= 0 && b >= 0) {
+					final double separation = Math.abs(a - b);
+					closest = Math.min(closest, Math.min(separation, line.circumference - separation) - 40);
+					assertTrue(closest >= 8 - 1E-6);
+				}
+				if (step == 4000) {
+					assertEquals(47, a, 1E-6);
+					if (colored && signal) {
+						double distanceToSignal = 0;
+						for (int i = 0; i < 5; i++) distanceToSignal += line.rail(i).railMath.getLength();
+						assertEquals(distanceToSignal - 8, b, 1E-6);
+						assertFalse(line.sharing(first, second));
+					} else {
+						assertEquals(line.circumference - 1, b, 1E-6);
+						assertTrue(line.sharing(first, second));
+					}
+				}
+			}
+			assertTrue(first.completedLaps() >= 3 && second.completedLaps() >= 3);
+		}
+	}
+
+	@Test void aRemoteManualBlockPreventsNewFollowersUntilTheRequestExpires() throws Exception {
+		final Circuit line = new Circuit(20, 0, 1, 2, 5);
+		line.color(1);
+		line.through = true;
+		final Position remote = new Position(100, 0, -40);
+		TrainSimulationTestSupport.connect(line.sim, remote, line.nodes[1]);
+		final Rail dummy = Data.tryGet(line.sim.positionsToRail, remote, line.nodes[1]);
+		final SignalModification group = new SignalModification(remote, line.nodes[1], false);
+		group.putColorToAdd(11);
+		dummy.applyModification(group);
+		final Vehicle first = line.train(20, 1050);
+		final Vehicle second = line.train(40, 13050);
+		for (int step = 1; step <= 1324; step++) {
+			// The first train is coming back around to the block still held by the second train.
+			if (step == 1304) dummy.blockRail(LongArrayList.of(11));
+			line.tick();
+			if (step >= 1304) {
+				assertTrue(line.active(second, 3));
+				assertTrue(line.rail(1).isPathProtected());
+				assertFalse(dummy.hasSimpleReservation());
+				assertEquals(step == 1324 ? 7 : 6, line.authority(first).grantedThrough());
+			}
+		}
 	}
 }

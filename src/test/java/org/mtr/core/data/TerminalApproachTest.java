@@ -110,17 +110,21 @@ final class TerminalApproachTest {
 	}
 
 	@Test void aFollowerCanReserveTheReturnPathBeforeItMoves() throws Exception {
-		final Line line = new Line(180, 184, 180, 184, 470);
-		line.start(600050); // Keep the simple service out of the experiment.
-		line.advanceTo(812);
-		assertEquals(510, readVehicleNumber(line.leader, "railProgress"));
-		assertEquals(1, line.simulator.trainSignaling.authorityFor(line.follower).grantedThrough());
-		line.advanceTo(813);
-		assertEquals(130, readVehicleNumber(line.follower, "railProgress"));
-		assertEquals(462, line.simulator.trainSignaling.authorityFor(line.follower).waitingPosition() - line.followerOffset, 1E-6);
-		line.advanceTo(1800);
-		assertEquals(510, readVehicleNumber(line.leader, "railProgress"));
-		assertEquals(462, readVehicleNumber(line.follower, "railProgress") - line.followerOffset, 1E-6);
+		for (boolean share : new boolean[]{false, true}) {
+			final Line line = new Line(180, 184, 180, 184, 470);
+			if (!share) line.simulator.movingBlockEntrances.remove(new SignalLocation(node(184, 0), Angle.E));
+			line.start(600050); // Keep the simple service out of the experiment.
+			// D is a real signal. The terminal platform after D is still exclusive.
+			line.advanceTo(share ? 783 : 812);
+			assertEquals(1, line.simulator.trainSignaling.authorityFor(line.follower).grantedThrough());
+			line.advanceTo(share ? 784 : 813);
+			assertEquals(share, readVehicleNumber(line.leader, "railProgress") < 510);
+			assertEquals(130, readVehicleNumber(line.follower, "railProgress"));
+			assertEquals(462, line.simulator.trainSignaling.authorityFor(line.follower).waitingPosition() - line.followerOffset, 1E-6);
+			line.advanceTo(1800);
+			assertEquals(510, readVehicleNumber(line.leader, "railProgress"));
+			assertEquals(462, readVehicleNumber(line.follower, "railProgress") - line.followerOffset, 1E-6);
+		}
 	}
 
 	@Test void anIntermediateStopCanClearTheMergeAndStillPreventTurnback() throws Exception {

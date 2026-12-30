@@ -24,6 +24,8 @@ public class Vehicle extends VehicleSchema {
 	 * The amount of time to check for a blocked status again after detecting a blocked status.
 	 */
 	private long stoppingCooldown;
+	// Server-side path history. The same local position can have a different approach on the first lap.
+	private long completedLaps;
 	private long deviation;
 	private double deviationSpeedAdjustment;
 	/**
@@ -116,26 +118,29 @@ public class Vehicle extends VehicleSchema {
 			}
 		}
 
-		if (authority != null && getIsOnRoute()) {
-			if (vehicleExtraData.getRepeatIndex2() > 0 && previousHead < vehicleExtraData.getTotalDistance() &&
-					(railProgress < previousHead || railProgress > vehicleExtraData.getTotalDistance())) {
-				// advanceMotion wraps in motion but can also stop just beyond the seam.
-				final double lap = repeatLength();
+		// A stop exactly on the seam belongs to the old lap until startUp.
+		if (vehicleExtraData.getRepeatIndex2() > 0 && previousHead < vehicleExtraData.getTotalDistance() &&
+				(railProgress < previousHead || railProgress > vehicleExtraData.getTotalDistance()) && getIsOnRoute()) {
+			// advanceMotion wraps in motion but can also stop just beyond the seam.
+			final double lap = repeatLength();
+			if (railProgress > vehicleExtraData.getTotalDistance()) railProgress -= lap;
+			beginNextLap(authority);
+			if (authority != null) {
 				final double target = vehicleExtraData.getStoppingPoint() - lap;
-				if (railProgress > vehicleExtraData.getTotalDistance()) railProgress -= lap;
-				authority.beginNextLap();
 				setNextStoppingIndex();
 				vehicleExtraData.setStoppingPoint(Math.min(target, vehicleExtraData.getStoppingPoint()));
 			}
-			authority.reportHeadPosition(railProgress);
 		}
+		if (authority != null && getIsOnRoute()) authority.reportHeadPosition(railProgress);
 		stoppingCooldown = Math.max(0, stoppingCooldown - millisElapsed);
 
 		if (vehiclePositions != null && vehiclePositions.size() > 1) {
 			if (authority == null && getIsOnRoute() && !transportMode.continuousMovement) {
-				simulator.trainSignaling.protectSimpleTrain(vehicleExtraData, previousHead, railProgress, safeStoppingDistance());
+				simulator.trainSignaling.protectSimpleTrain(this, previousHead, railProgress, safeStoppingDistance());
 			}
-			writeVehiclePositions(authority == null ? currentIndex : Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress), vehiclePositions.get(1));
+			final int headIndex = authority != null || vehicleExtraData.getRepeatIndex2() > 0 ?
+					Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress) : currentIndex;
+			writeVehiclePositions(headIndex, vehiclePositions.get(1));
 		}
 
 		if (vehicleTimesAlongRoute != null) {
@@ -161,6 +166,10 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	public void startUp(long newDepartureIndex, long newSidingDepartureTime) {
+		startUp(newDepartureIndex, newSidingDepartureTime, false);
+	}
+
+	private void startUp(long newDepartureIndex, long newSidingDepartureTime, boolean turnback) {
 		vehicleExtraData.closeDoors();
 		lastMovementMillis = simulator.getCurrentMillis();
 
@@ -170,9 +179,13 @@ public class Vehicle extends VehicleSchema {
 			sidingDepartureTime = newSidingDepartureTime;
 			final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
 			// A station exactly at the seam belongs to the old lap for the entire dwell.
-			if (authority != null && vehicleExtraData.getRepeatIndex2() > 0 && railProgress == vehicleExtraData.getTotalDistance()) {
+			if (vehicleExtraData.getRepeatIndex2() > 0 && railProgress == vehicleExtraData.getTotalDistance()) {
 				railProgress = vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance();
-				authority.beginNextLap();
+				beginNextLap(authority);
+			}
+			if (turnback) {
+				railProgress += vehicleExtraData.getTotalVehicleLength();
+				reversed = !reversed;
 			}
 			railProgress += SidingCommon.ACCELERATION_DEFAULT;
 			elapsedDwellTime = 0;
@@ -309,8 +322,18 @@ public class Vehicle extends VehicleSchema {
 		return sidingDepartureTime;
 	}
 
+	long completedLaps() {
+		return completedLaps;
+	}
+
+	private void beginNextLap(@Nullable MovementAuthority authority) {
+		completedLaps++;
+		if (authority != null) authority.beginNextLap();
+	}
+
 	private void simulateInDepot() {
 		resetInDepot();
+		completedLaps = 0;
 		nextStoppingIndexAto = 0;
 		nextStoppingIndexManual = 0;
 		sidingDepartureTime = -1;
@@ -330,72 +353,47 @@ public class Vehicle extends VehicleSchema {
 		vehicleExtraData.setStoppingPoint(railProgress);
 		stoppingCooldown = 0;
 
-		if (isCurrentlyManual()) {
+		final boolean manual = isCurrentlyManual();
+		if (manual) {
 			lastMovementMillis = simulator.getCurrentMillis();
-			if (railProgress == pathData.getStartDistance()) {
-				// Stopped behind a node
-				final PathData currentPathData = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1);
-				final PathData nextPathData = Utilities.getElement(vehicleExtraData.immutablePath, vehicleExtraData.getRepeatIndex2() > 0 && currentIndex >= vehicleExtraData.getRepeatIndex2() ? vehicleExtraData.getRepeatIndex1() : currentIndex);
-				final boolean isOpposite = currentPathData != null && nextPathData != null && currentPathData.isOppositeRail(nextPathData);
-				final double nextStartDistance = nextPathData == null ? 0 : nextPathData.getStartDistance() + (isOpposite ? vehicleExtraData.getTotalVehicleLength() : 0);
-
-				if (vehicleExtraData.getPowerLevel() > 0 && railBlockedDistance(currentIndex, nextStartDistance, 0, vehiclePositions, true, false) < 0) {
-					if (doorCooldown == 0) {
-						railProgress = nextStartDistance;
-						if (isOpposite) {
-							reversed = !reversed;
-						}
-					}
-					startUp(departureIndex, sidingDepartureTime);
-				}
-			} else {
-				// Stopped anywhere else
-				if (vehicleExtraData.getPowerLevel() > 0 && railBlockedDistance(currentIndex, railProgress, 0, vehiclePositions, true, false) < 0) {
-					startUp(departureIndex, sidingDepartureTime);
-				}
+			if (vehicleExtraData.getPowerLevel() <= 0) return;
+		}
+		if (railProgress != pathData.getStartDistance()) {
+			if (authority != null) {
+				resumeFromSignal(authority, currentIndex, vehiclePositions);
+			} else if (railBlockedDistance(currentIndex, railProgress, 0, vehiclePositions, true, false) < 0) {
+				startUp(departureIndex, sidingDepartureTime);
 			}
-		} else {
-			if (railProgress == pathData.getStartDistance()) {
-				// Stopped behind a node
-				final PathData currentPathData = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1);
-				final PathData nextPathData = Utilities.getElement(vehicleExtraData.immutablePath, vehicleExtraData.getRepeatIndex2() > 0 && currentIndex >= vehicleExtraData.getRepeatIndex2() ? vehicleExtraData.getRepeatIndex1() : currentIndex);
-				final boolean isOpposite = currentPathData != null && nextPathData != null && currentPathData.isOppositeRail(nextPathData);
-				final double nextStartDistance = nextPathData == null ? 0 : nextPathData.getStartDistance() + (isOpposite ? vehicleExtraData.getTotalVehicleLength() : 0);
-				final long totalDwellMillis = currentPathData == null ? 0 : currentPathData.getDwellTime();
-				final long doorCloseTime = Math.max(totalDwellMillis / 2, totalDwellMillis - DOOR_MOVE_TIME - DOOR_DELAY);
+			return;
+		}
 
-				if (authority != null && (currentIndex - 1 != nextStoppingIndexAto || totalDwellMillis == 0)) {
-					resumeFromSignal(authority, currentIndex, vehiclePositions);
-					return;
-				}
+		// The end marker describes the stop, but the clearance check starts on the next real rail.
+		final PathData incoming = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1);
+		final int outgoingIndex = vehicleExtraData.getRepeatIndex2() > 0 && currentIndex == vehicleExtraData.getRepeatIndex2() ?
+				vehicleExtraData.getRepeatIndex1() : currentIndex;
+		final PathData outgoing = vehicleExtraData.immutablePath.get(outgoingIndex);
+		final boolean turnback = incoming != null && incoming.isOppositeRail(outgoing);
+		final long totalDwellMillis = incoming == null ? 0 : incoming.getDwellTime();
+		final long doorCloseTime = Math.max(totalDwellMillis / 2, totalDwellMillis - DOOR_MOVE_TIME - DOOR_DELAY);
 
-				if (totalDwellMillis > 0 && elapsedDwellTime >= DOOR_DELAY && elapsedDwellTime < doorCloseTime) {
-					vehicleExtraData.openDoors();
-					lastMovementMillis = simulator.getCurrentMillis();
-				} else if (authority != null) {
-					if (elapsedDwellTime >= doorCloseTime && !holdDoors && vehiclePositions != null) {
-						tryScheduledDeparture(authority, currentIndex, isOpposite, vehiclePositions);
-					}
-				} else if (elapsedDwellTime >= doorCloseTime && railBlockedDistance(currentIndex, nextStartDistance, 0, vehiclePositions, true, false) < 0) {
-					if (doorCooldown == 0) {
-						railProgress = nextStartDistance;
-						if (isOpposite) {
-							reversed = !reversed;
-						}
-					}
-					startUp(departureIndex, sidingDepartureTime);
-				}
-
-				if (authority == null || speed == 0) advanceDwellTime(millisElapsed, totalDwellMillis, doorCloseTime);
+		if (authority != null && (currentIndex - 1 != nextStoppingIndexAto || totalDwellMillis == 0)) {
+			resumeFromSignal(authority, currentIndex, vehiclePositions);
+			return;
+		}
+		if (!manual && totalDwellMillis > 0 && elapsedDwellTime >= DOOR_DELAY && elapsedDwellTime < doorCloseTime) {
+			vehicleExtraData.openDoors();
+			lastMovementMillis = simulator.getCurrentMillis();
+		} else if (manual || elapsedDwellTime >= doorCloseTime) {
+			if (authority != null) {
+				if (!holdDoors && vehiclePositions != null) tryScheduledDeparture(authority, currentIndex, turnback, vehiclePositions);
 			} else {
-				// Stopped anywhere else
-				if (authority != null) {
-					resumeFromSignal(authority, currentIndex, vehiclePositions);
-				} else if (railBlockedDistance(currentIndex, railProgress, 0, vehiclePositions, true, false) < 0) {
-					startUp(departureIndex, sidingDepartureTime);
+				final double departureHead = outgoing.getStartDistance() + (turnback ? vehicleExtraData.getTotalVehicleLength() : 0);
+				if (railBlockedDistance(outgoingIndex, departureHead, 0, vehiclePositions, true, false) < 0) {
+					startUp(departureIndex, sidingDepartureTime, turnback);
 				}
 			}
 		}
+		if (!manual && (authority == null || speed == 0)) advanceDwellTime(millisElapsed, totalDwellMillis, doorCloseTime);
 	}
 
 	private void advanceDwellTime(long millisElapsed, long totalDwellMillis, long doorCloseTime) {
@@ -453,11 +451,7 @@ public class Vehicle extends VehicleSchema {
 		// Holding a route does not consume this station stop. A failed recheck leaves closed doors closed.
 		if (vehicleExtraData.getDoorMultiplier() > 0) vehicleExtraData.closeDoors();
 		if (doorCooldown > 0) return;
-		if (turnback) {
-			railProgress += vehicleExtraData.getTotalVehicleLength();
-			reversed = !reversed;
-		}
-		startUp(departureIndex, sidingDepartureTime);
+		startUp(departureIndex, sidingDepartureTime, turnback);
 	}
 
 	private void resumeFromSignal(MovementAuthority authority, int currentIndex, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
@@ -675,8 +669,8 @@ public class Vehicle extends VehicleSchema {
 		final @Nullable Position[] minMaxPositions = {null, null};
 		int index = currentIndex;
 
-		final boolean repeat = authority != null && vehicleExtraData.getRepeatIndex2() > 0;
-		long ordinal = repeat ? authority.currentRailOrdinal(index) : index;
+		final boolean repeat = vehicleExtraData.getRepeatIndex2() > 0;
+		long ordinal = index + completedLaps * (vehicleExtraData.getRepeatIndex2() - vehicleExtraData.getRepeatIndex1());
 		double localHead = railProgress;
 		// The end marker itself has no physical extent.
 		if (repeat && index == vehicleExtraData.getRepeatIndex2()) {

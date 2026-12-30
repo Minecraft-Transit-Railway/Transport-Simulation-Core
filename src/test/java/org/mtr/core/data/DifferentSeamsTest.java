@@ -182,9 +182,24 @@ final class DifferentSeamsTest {
 	}
 
 	@Test void branchTrainJoinsInTheMiddleOrAtTheBackAndClearsTheJunction() throws Exception {
+		checkBranchTrainOrder(false);
+	}
+
+	@Test void aContinuousColorCanFollowThreeTrainsAcrossDifferentSeams() throws Exception {
+		checkBranchTrainOrder(true);
+	}
+
+	private void checkBranchTrainOrder(boolean colored) throws Exception {
 		for (boolean dwell : new boolean[]{false, true}) {
 			for (long departure : new long[]{61050, 124050}) {
 				final Circuit line = new Circuit(340, dwell, 520, 0);
+				if (colored) {
+					for (int section = 3; section <= 5; section++) {
+						final var group = new SignalModification(line.nodes[section], line.nodes[section + 1], false);
+						group.putColorToAdd(7);
+						line.rail(section).applyModification(group);
+					}
+				}
 				final Vehicle first = line.train(0, 1050);
 				final Vehicle second = line.train(1, 21050);
 				final Vehicle branch = line.train(2, departure);
@@ -201,6 +216,7 @@ final class DifferentSeamsTest {
 							assertEquals(792, line.location(0), 1E-6);
 							assertEquals(744, line.location(middle ? 2 : 1), 1E-6);
 							assertEquals(696, line.location(middle ? 1 : 2), 1E-6);
+							if (colored) assertTrue(line.rail(3).isPathProtected());
 							queued = true;
 						}
 					}
@@ -221,8 +237,8 @@ final class DifferentSeamsTest {
 						assertEquals(7, line.authority(second).grantedThrough());
 					}
 					if (diverged && sequence.equals("A11B12")) {
-						assertTrue(line.authority(first).completedLaps() >= 1);
-						if (line.authority(second).completedLaps() >= 2) rejoined = true;
+						assertTrue(first.completedLaps() >= 1);
+						if (second.completedLaps() >= 2) rejoined = true;
 					}
 				}
 				assertTrue(early && queued && diverged && rejoined);
