@@ -15,6 +15,8 @@ import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -123,6 +125,7 @@ public class Simulator extends Data implements Utilities {
 	private final FileLoader<Home> fileLoaderHomes;
 	private final FileLoader<Landmark> fileLoaderLandmarks;
 	private final FileLoader<Settings> fileLoaderSettings;
+	private final PathSignalStorage pathSignalStorage;
 	private final Consumer<Settings> writeSettings;
 	private final MessageQueue<Runnable> queuedRuns = new MessageQueue<>();
 	private final ObjectImmutableList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> vehiclePositions;
@@ -172,6 +175,9 @@ public class Simulator extends Data implements Utilities {
 	private Simulator(Path savePath, String dimension, String[] dimensions, boolean threadedFileLoading) {
 		this.dimension = dimension;
 		this.dimensions = dimensions;
+
+		// Load directed signals before depot initialization compiles siding plans.
+		pathSignalStorage = new PathSignalStorage(savePath, pathSignals);
 
 		// Load data
 		final ObjectLongImmutablePair<FileLoaderHolder> fileLoaderHolderAndDuration = Utilities.measureDuration(() ->
@@ -620,6 +626,14 @@ public class Simulator extends Data implements Utilities {
 			fileLoaderSettings.save(false);
 		} else {
 			save(fileLoaderSettings, false);
+		}
+
+		try {
+			pathSignalStorage.save(pathSignals);
+		} catch (IOException e) {
+			// Keep the last successful baseline so a later save can retry.
+			if (!autoSave) throw new UncheckedIOException("Cannot save path signals for " + dimension, e);
+			log.error("Cannot save path signals for {}", dimension, e);
 		}
 	}
 

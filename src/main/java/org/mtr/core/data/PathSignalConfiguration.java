@@ -25,6 +25,11 @@ public final class PathSignalConfiguration {
 		snapshot = null;
 	}
 
+	/** Immutable static configuration, including exclusive entrances and signals outside active plans. */
+	public Map<SignalLocation, Boolean> signals() {
+		return snapshot(true).followingBySignal();
+	}
+
 	/** Missing means no signal. A present false value means an exclusive entrance. */
 	record Snapshot(boolean usePathBasedSignaling, Map<SignalLocation, Boolean> followingBySignal) {
 		static final Snapshot SIMPLE = new Snapshot(false, Map.of());

@@ -24,12 +24,14 @@ final class DepotSignalRefreshTest {
 	private static final SignalLocation EXIT = new SignalLocation(node(300, 0), Angle.E);
 
 	private Simulator simulator;
+	private Path directory;
 	private Depot depot;
 	private Siding first;
 	private Siding second;
 
 	@BeforeEach
 	void setUp(@TempDir Path directory) {
+		this.directory = directory;
 		simulator = new Simulator("line", new String[]{"line"}, directory, false);
 		for (int z : new int[]{0, 24}) {
 			place(simulator, Rail.newSidingRail(node(0, z), Angle.E, node(80, z), Angle.W, Rail.Shape.QUADRATIC,
@@ -95,6 +97,37 @@ final class DepotSignalRefreshTest {
 		final var section = plan.routes().blocks().stream().filter(block -> block.endpoints().entrance().equals(ENTRANCE)).findFirst().orElseThrow();
 		assertEquals(EXIT, section.endpoints().exit());
 		assertEquals(expected, section.allowsFollowing());
+	}
+
+	@Test
+	void reloadCompilesSavedSignalsBeforeTheFirstRefresh() {
+		// Preserve the real area and route ownership that sync reconstructs on load.
+		depot.setName("Depot");
+		depot.setCorners(new Position(-10, -5, -10), new Position(90, 5, 40));
+		simulator.depots.add(depot);
+		final Route route = depot.routes.getFirst();
+		route.setName("Line");
+		simulator.routes.add(route);
+		for (int x : new int[]{200, 400}) {
+			final Station station = new Station(simulator);
+			station.setName("Station " + x);
+			station.setCorners(new Position(x - 30, -5, -6), new Position(x + 30, 5, 6));
+			simulator.stations.add(station);
+		}
+		simulator.sync();
+		requestRefresh();
+		finishMainRoute();
+		assertSharedSection(finish(first), true);
+		assertSharedSection(finish(second), true);
+		simulator.stop();
+
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		assertEquals(2, copy.sidings.size());
+		assertEquals(simulator.pathSignals.signals(), copy.pathSignals.signals());
+		assertEquals(Boolean.FALSE, copy.pathSignals.signals().get(EXIT));
+		for (final Siding siding : copy.sidings) {
+			assertSharedSection(siding.getSignalingPlan(), true);
+		}
 	}
 
 	@Test
