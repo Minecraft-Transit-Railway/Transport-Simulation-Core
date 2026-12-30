@@ -116,7 +116,19 @@ public class Vehicle extends VehicleSchema {
 			}
 		}
 
-		if (authority != null && getIsOnRoute()) authority.reportHeadPosition(railProgress);
+		if (authority != null && getIsOnRoute()) {
+			if (vehicleExtraData.getRepeatIndex2() > 0 && previousHead < vehicleExtraData.getTotalDistance() &&
+					(railProgress < previousHead || railProgress > vehicleExtraData.getTotalDistance())) {
+				// advanceMotion wraps in motion but can also stop just beyond the seam.
+				final double lap = repeatLength();
+				final double target = vehicleExtraData.getStoppingPoint() - lap;
+				if (railProgress > vehicleExtraData.getTotalDistance()) railProgress -= lap;
+				authority.beginNextLap();
+				setNextStoppingIndex();
+				vehicleExtraData.setStoppingPoint(Math.min(target, vehicleExtraData.getStoppingPoint()));
+			}
+			authority.reportHeadPosition(railProgress);
+		}
 		stoppingCooldown = Math.max(0, stoppingCooldown - millisElapsed);
 
 		if (vehiclePositions != null && vehiclePositions.size() > 1) {
@@ -156,13 +168,18 @@ public class Vehicle extends VehicleSchema {
 		if (doorCooldown == 0) {
 			departureIndex = newDepartureIndex;
 			sidingDepartureTime = newSidingDepartureTime;
+			final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
+			// A station exactly at the seam belongs to the old lap for the entire dwell.
+			if (authority != null && vehicleExtraData.getRepeatIndex2() > 0 && railProgress == vehicleExtraData.getTotalDistance()) {
+				railProgress = vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance();
+				authority.beginNextLap();
+			}
 			railProgress += SidingCommon.ACCELERATION_DEFAULT;
 			elapsedDwellTime = 0;
 			speed = SidingCommon.ACCELERATION_DEFAULT;
 			atoOverride = false;
 			vehicleExtraData.setSpeedTarget(speed);
 			setNextStoppingIndex();
-			final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
 			if (authority != null) {
 				vehicleExtraData.setStoppingPoint(Math.min(vehicleExtraData.getStoppingPoint(), authority.waitingPosition()));
 			}
@@ -200,9 +217,10 @@ public class Vehicle extends VehicleSchema {
 		final SidingSignalingPlan plan = siding == null ? null : siding.getSignalingPlan();
 		final MovementAuthority authority;
 		if (plan != null && plan.routes() != null && vehiclePositions != null) {
-			// Normal automatic dispatch only. Do not cross an unsupported repeat seam.
+			// A reversal on a repeating path still requires a separate transfer of the footprint.
+			if (vehicleExtraData.getRepeatIndex2() > 0 && plan.routes().blocks().stream().anyMatch(RouteSequence.RouteBlock::forcedStop)) return false;
 			if (doorCooldown > 0 || getIsOnRoute() || transportMode != TransportMode.TRAIN ||
-					vehicleExtraData.getRepeatIndex2() > 0 || vehicleExtraData.getIsManualAllowed()) return false;
+					vehicleExtraData.getIsManualAllowed()) return false;
 			authority = simulator.trainSignaling.beginRun(siding, this);
 			final double firstHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
 			authority.requestApproach(firstHead, nextAutomaticStop(0));
@@ -399,8 +417,22 @@ public class Vehicle extends VehicleSchema {
 		elapsedDwellTime = Math.min(elapsedDwellTime + millisElapsed + deviationAdjustment, totalDwellMillis);
 	}
 
+	private double repeatLength() {
+		return vehicleExtraData.getTotalDistance() - vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance();
+	}
+
 	private double nextAutomaticStop(int fromIndex) {
 		final var path = vehicleExtraData.immutablePath;
+		final int end = vehicleExtraData.getRepeatIndex2();
+		if (end > 0) {
+			final int start = vehicleExtraData.getRepeatIndex1();
+			final double lap = repeatLength();
+			for (int index = fromIndex; index < end + end - start; index++) {
+				final PathData section = path.get(index < end ? index : index - end + start);
+				if (section.getDwellTime() > 0) return section.getEndDistance() + (index < end ? 0 : lap);
+			}
+			return Double.POSITIVE_INFINITY;
+		}
 		for (int index = fromIndex; index < path.size() - 1; index++) {
 			final PathData section = path.get(index);
 			if (section.getDwellTime() > 0 || section.isOppositeRail(path.get(index + 1))) return section.getEndDistance();
@@ -435,7 +467,8 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	private double authorizedHeadPosition(MovementAuthority authority, int currentIndex, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions, double lookAhead) {
-		final double stop = getPathStoppingPoint();
+		final int end = vehicleExtraData.getRepeatIndex2();
+		final double stop = end > 0 && nextStoppingIndexAto >= end ? nextAutomaticStop(currentIndex) : getPathStoppingPoint();
 		authority.requestApproach(lookAhead, stop);
 		final double routeLimit = Math.min(stop, authority.waitingPosition());
 		return Math.min(routeLimit, followingLimit(currentIndex, routeLimit, positions));
@@ -446,12 +479,16 @@ public class Vehicle extends VehicleSchema {
 		final double gap = transportMode.stoppingSpace;
 		double limit = Double.POSITIVE_INFINITY;
 		final int size = vehicleExtraData.getRepeatIndex2() > 0 ? vehicleExtraData.getRepeatIndex2() : vehicleExtraData.immutablePath.size();
-		for (int i = currentIndex; i < size; i++) {
-			final PathData section = vehicleExtraData.immutablePath.get(i);
-			final double start = Math.max(railProgress, section.getStartDistance());
+		final int restart = vehicleExtraData.getRepeatIndex1();
+		final boolean repeat = vehicleExtraData.getRepeatIndex2() > 0 && simulator.trainSignaling.authorityFor(this) != null;
+		final double length = repeat ? repeatLength() : 0;
+		for (int i = currentIndex; i < (repeat ? size + size - restart : size); i++) {
+			final double offset = i >= size ? length : 0;
+			final PathData section = vehicleExtraData.immutablePath.get(i < size ? i : i - size + restart);
+			final double start = Math.max(railProgress, section.getStartDistance() + offset);
 			final double end = Math.min(headLimit, limit) + gap;
 			if (start >= end) break;
-			final DoubleDoubleImmutablePair bounds = getBlockedBounds(section, start, end);
+			final DoubleDoubleImmutablePair bounds = getBlockedBounds(section, start - offset, end - offset);
 			for (final var frame : positions) {
 				final VehiclePosition other = Data.tryGet(frame, section.getOrderedPosition1(), section.getOrderedPosition2());
 				if (other == null) continue;
@@ -638,22 +675,30 @@ public class Vehicle extends VehicleSchema {
 		final @Nullable Position[] minMaxPositions = {null, null};
 		int index = currentIndex;
 
-		while (index >= 0) {
+		final boolean repeat = authority != null && vehicleExtraData.getRepeatIndex2() > 0;
+		long ordinal = repeat ? authority.currentRailOrdinal(index) : index;
+		double localHead = railProgress;
+		// The end marker itself has no physical extent.
+		if (repeat && index == vehicleExtraData.getRepeatIndex2()) {
+			ordinal--;
+			index--;
+		}
+		while (ordinal >= 0) {
 			final PathData pathData = vehicleExtraData.immutablePath.get(index);
 			final Position position1 = pathData.getOrderedPosition1();
 			final Position position2 = pathData.getOrderedPosition2();
 			minMaxPositions[0] = Position.getMin(minMaxPositions[0], Position.getMin(position1, position2));
 			minMaxPositions[1] = Position.getMax(minMaxPositions[1], Position.getMax(position1, position2));
 
-			if (railProgress - vehicleExtraData.getTotalVehicleLength() > pathData.getEndDistance()) {
+			if (localHead - vehicleExtraData.getTotalVehicleLength() > pathData.getEndDistance()) {
 				break;
 			}
 
 			if (!transportMode.continuousMovement) {
 				// Dropping even a partial centimeter at a signal would move a follower's target past the real tail gap.
-				final TrainSignaling.RouteLockUse use = authority == null ? null : authority.sharedUseAt(pathData);
+				final TrainSignaling.RouteLockUse use = authority == null ? null : authority.sharedUseAt(ordinal);
 				final double tolerance = use == null ? 0.01 : 0;
-				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, railProgress - vehicleExtraData.getTotalVehicleLength(), railProgress - tolerance);
+				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, localHead - vehicleExtraData.getTotalVehicleLength(), localHead - tolerance);
 				if (blockedBounds.rightDouble() - blockedBounds.leftDouble() > tolerance) {
 					// Include index 0 so a vehicle that has just left the siding reserves its first segment.
 					if (getIsOnRoute()) {
@@ -669,7 +714,11 @@ public class Vehicle extends VehicleSchema {
 				}
 			}
 
-			index--;
+			ordinal--;
+			if (repeat && index == vehicleExtraData.getRepeatIndex1() && ordinal >= vehicleExtraData.getRepeatIndex1()) {
+				localHead += repeatLength();
+				index = vehicleExtraData.getRepeatIndex2() - 1;
+			} else index--;
 		}
 
 		if (siding != null) {

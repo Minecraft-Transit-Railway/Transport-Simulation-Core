@@ -590,7 +590,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		final WaitingDeparture request;
 		final int departureIndex;
 		if (vehiclePositions != null && signalingPlan != null && signalingPlan.routes() != null &&
-				transportMode == TransportMode.TRAIN && !depot.getRepeatInfinitely() && data instanceof Simulator simulator) {
+				transportMode == TransportMode.TRAIN && data instanceof Simulator simulator) {
 			request = selectPathDeparture(simulator, depot, millisElapsed);
 			waitingDeparture = null;
 			if (request == null) return;

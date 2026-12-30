@@ -36,6 +36,33 @@ record VehiclePathLayout(ObjectImmutableList<PathData> path, int repeatStartInde
 				path.get(firstReturnIndex - 1).isOppositeRail(path.get(firstReturnIndex));
 	}
 
+	int railsPerLap() {
+		return repeatEndIndex == 0 ? 0 : repeatEndIndex - repeatStartIndex;
+	}
+
+	// The sentinel has no rail. Its ordinal is the first real rail of the next lap.
+	int pathIndex(long ordinal) {
+		return repeatEndIndex == 0 || ordinal < repeatEndIndex ? (int) ordinal :
+				repeatStartIndex + (int) ((ordinal - repeatStartIndex) % railsPerLap());
+	}
+
+	double repeatLength() {
+		return repeatEndIndex == 0 ? 0 : totalDistance - path.get(repeatStartIndex).getStartDistance();
+	}
+
+	// Project the original rail endpoint into the head's current lap, never via a cumulative double.
+	double railEndDistance(long ordinal, long headLap) {
+		if (repeatEndIndex == 0) return path.get((int) ordinal).getEndDistance();
+		final long railLap = ordinal < repeatEndIndex ? 0 : (ordinal - repeatStartIndex) / railsPerLap();
+		final int index = pathIndex(ordinal);
+		// The seam has two valid coordinates. Keep the exact platform end while approaching it,
+		// and the exact restart point for comparisons against rails in the following lap.
+		if (index == repeatEndIndex - 1 && railLap != headLap) {
+			return path.get(repeatStartIndex).getStartDistance() + (railLap + 1 - headLap) * repeatLength();
+		}
+		return path.get(index).getEndDistance() + (railLap - headLap) * repeatLength();
+	}
+
 	int physicalRailCount() {
 		return repeatEndIndex == 0 ? path.size() : repeatEndIndex;
 	}

@@ -101,35 +101,50 @@ public final class TrainSignaling {
 			return owner == previous.owner && exitBoundarySequenceNumber == previous.exitBoundarySequenceNumber + 1;
 		}
 
-		private double entrancePosition() {
-			return exitBoundarySequenceNumber == 1 ? owner.layout.path().getFirst().getStartDistance() :
-					owner.routes.endingAt(exitBoundarySequenceNumber - 1).sections().getLast().endDistance();
+		// The compiled block can straddle the seam. Its end index already includes that crossing.
+		private long lastRailOrdinal() {
+			return block.lastTemplateRailOrdinal() + owner.routes.extraLapsAt(exitBoundarySequenceNumber) * owner.layout.railsPerLap();
 		}
 
-		// Only finite routes can be shared. A signal on the common approach does not
-		// restart the gap, even after the leader has released its preceding use.
+		private long firstRailOrdinal() {
+			return lastRailOrdinal() + 1 - block.rails().size();
+		}
+
+		private double endDistance(int sectionIndex) {
+			return owner.layout.railEndDistance(firstRailOrdinal() + sectionIndex, owner.completedLaps);
+		}
+
+		private double waitingPosition(double previousLimit) {
+			double limit = previousLimit;
+			for (int i = 0; i < block.rails().size(); i++) {
+				if (block.rails().get(i).isPlatform()) limit = Math.max(limit, endDistance(i));
+			}
+			return Math.max(limit, endDistance(block.rails().size() - 1) - (block.forcedStop() ? 0 : SIGNAL_SETBACK_METERS));
+		}
+
 		boolean tailClearsEntryFor(RouteLockUse joining) {
-			final double entrance = entrancePosition();
+			final long first = firstRailOrdinal();
+			final double entrance = first == 0 ? owner.layout.path().getFirst().getStartDistance() : owner.layout.railEndDistance(first - 1, owner.completedLaps);
 			final double tail = owner.committedTailPosition;
 			if (tail >= entrance + FOLLOWING_GAP_METERS) return true;
 			if (tail < entrance) return false;
 
-			final List<PathData> aheadPath = owner.layout.path();
-			final List<PathData> joiningPath = joining.owner.layout.path();
-			int aheadIndex = Utilities.getIndexFromConditionalList(aheadPath, entrance);
-			int joiningIndex = Utilities.getIndexFromConditionalList(joiningPath, joining.entrancePosition());
-			while (aheadIndex > 0 && joiningIndex > 0) {
-				if (owner.layout.isSupportedTurnback(aheadIndex) || joining.owner.layout.isSupportedTurnback(joiningIndex)) return false;
-				final PathData preceding = aheadPath.get(--aheadIndex);
-				if (!preceding.isSameRail(joiningPath.get(--joiningIndex))) return false;
-				if (tail >= preceding.getStartDistance() + FOLLOWING_GAP_METERS) return true;
+			long ahead = first, behind = joining.firstRailOrdinal();
+			double commonStart = entrance;
+			while (ahead > 0 && behind > 0) {
+				if (owner.layout.isSupportedTurnback(owner.layout.pathIndex(ahead)) ||
+						joining.owner.layout.isSupportedTurnback(joining.owner.layout.pathIndex(behind))) return false;
+				final PathData preceding = owner.layout.path().get(owner.layout.pathIndex(--ahead));
+				if (!preceding.isSameRail(joining.owner.layout.path().get(joining.owner.layout.pathIndex(--behind)))) return false;
+				commonStart -= preceding.getEndDistance() - preceding.getStartDistance();
+				if (tail >= commonStart + FOLLOWING_GAP_METERS) return true;
 			}
 			return false;
 		}
 
-		boolean releaseThrough(double tail, double offset) {
-			while (firstUnreleasedSection < block.sections().size()) {
-				if (tail < block.sections().get(firstUnreleasedSection).endDistance() + offset) return false;
+		boolean releaseThrough(double tail) {
+			while (firstUnreleasedSection < block.rails().size()) {
+				if (tail < endDistance(firstUnreleasedSection)) return false;
 				firstUnreleasedSection++;
 			}
 			return true;
@@ -170,6 +185,7 @@ public final class TrainSignaling {
 		private final double trainLength;
 		private final ObjectArrayList<RouteLockUse> activeUses = new ObjectArrayList<>();
 		private long grantedThrough;
+		private long completedLaps;
 		private double waitingPosition;
 		private double reportedHeadPosition;
 		// Admission sees one tail snapshot for the whole PBS phase, even for trains already simulated.
@@ -185,15 +201,28 @@ public final class TrainSignaling {
 			committedTailPosition = reportedHeadPosition - trainLength;
 		}
 
+		// A local path index names a different occurrence after the head crosses the seam.
+		long currentRailOrdinal(int pathIndex) { return pathIndex + completedLaps * layout.railsPerLap(); }
+		long completedLaps() { return completedLaps; }
+
+		void beginNextLap() {
+			completedLaps++;
+			// Change coordinates only. The admission snapshot still refers to the previous simulation step.
+			reportedHeadPosition -= layout.repeatLength();
+			committedTailPosition -= layout.repeatLength();
+			waitingPosition = reportedHeadPosition;
+			for (final RouteLockUse use : activeUses) waitingPosition = use.waitingPosition(waitingPosition);
+		}
+
 		long grantedThrough() { return grantedThrough; }
 		double waitingPosition() { return waitingPosition; }
 		int activeUseCount() { return activeUses.size(); }
 
 		// Occupancy is published before the release pass, while even a just-cleared use is still present.
 		@Nullable
-		RouteLockUse sharedUseAt(PathData section) {
+		RouteLockUse sharedUseAt(long ordinal) {
 			for (final RouteLockUse use : activeUses) {
-				if (section.getEndDistance() <= use.block.sections().getLast().endDistance()) {
+				if (ordinal <= use.lastRailOrdinal()) {
 					return use.block.allowsFollowing() ? use : null;
 				}
 			}
@@ -264,8 +293,7 @@ public final class TrainSignaling {
 				final List<RouteLockUse> predecessors = activeRouteLocks.sequenceFor(use);
 				if (turnback && !predecessors.isEmpty()) return false;
 				if (!activeRouteLocks.canAppend(previous, use, predecessors)) return false;
-				for (final RouteSequence.Section section : block.sections()) {
-					final Rail rail = section.rail();
+				for (final Rail rail : block.rails()) {
 					if (rail.hasSimpleReservation() || simulator.anyTrainPositionMatches(rail.getPosition1(), rail.getPosition2(),
 							positions -> positions.blocksAdmission(rail.railMath.getLength(), vehicleId, predecessors))) return false;
 				}
@@ -279,7 +307,7 @@ public final class TrainSignaling {
 				}
 				pending.add(use);
 				previous = use;
-				candidateLimit = block.waitingPosition(candidateLimit, routes.offsetAt(number), SIGNAL_SETBACK_METERS);
+				candidateLimit = use.waitingPosition(candidateLimit);
 				if (singleBlock) break;
 			}
 
@@ -298,13 +326,13 @@ public final class TrainSignaling {
 			if (!activeUses.contains(holder)) return false;
 			if (activeRouteLocks.sequenceFor(holder).size() > 1) return false;
 			final int index = holder.block.lastSectionByResource().get(resource);
-			return holder.block.sections().get(index).endDistance() > reportedHeadPosition - trainLength;
+			return holder.endDistance(index) > reportedHeadPosition - trainLength;
 		}
 
 		// A continuous color reservation crosses the signal without a second acquisition.
 		private boolean continuesColorGroup(RouteBlock previous, RouteBlock next, ConflictResource resource) {
-			return previous.sections().getLast().rail().hasPathColorGroup(resource) &&
-					next.sections().getFirst().rail().hasPathColorGroup(resource);
+			return previous.rails().getLast().hasPathColorGroup(resource) &&
+					next.rails().getFirst().hasPathColorGroup(resource);
 		}
 
 		// The head advances by one train length when a granted turnback takes effect.
@@ -320,7 +348,7 @@ public final class TrainSignaling {
 			committedTailPosition = reportedHeadPosition - trainLength;
 			while (!activeUses.isEmpty()) {
 				final RouteLockUse use = activeUses.getFirst();
-				if (!use.releaseThrough(committedTailPosition, routes.offsetAt(use.exitBoundarySequenceNumber))) return;
+				if (!use.releaseThrough(committedTailPosition)) return;
 				releaseFirstUse();
 			}
 		}

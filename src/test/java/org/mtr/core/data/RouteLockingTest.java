@@ -289,14 +289,16 @@ final class RouteLockingTest {
 		final RouteSequence routes = SidingSignalingPlan.compile(simulator, layout).routes();
 		assertNotNull(routes);
 		assertEquals(2, routes.blocks().size());
-		assertEquals(3, routes.endingAt(1).sections().size());
-		assertEquals(4, routes.endingAt(2).sections().size());
+		assertEquals(3, routes.endingAt(1).rails().size());
+		assertEquals(4, routes.endingAt(2).rails().size());
 		assertEquals(signal, routes.endingAt(2).endpoints().entrance());
 		assertEquals(signal, routes.endingAt(2).endpoints().exit());
 		assertSame(routes.endingAt(2), routes.endingAt(1002));
-		assertEquals(routes.repeatLength() * 1000, routes.offsetAt(1002), 1E-7);
-		assertEquals(routes.repeatLength(), routes.endingAt(2).sections().getLast().endDistance() -
-				routes.endingAt(1).sections().getLast().endDistance(), 1E-7);
+		assertEquals(1000, routes.extraLapsAt(1002));
+		final long first = routes.endingAt(1).lastTemplateRailOrdinal();
+		final long next = routes.endingAt(2).lastTemplateRailOrdinal();
+		assertEquals(layout.repeatLength(), layout.railEndDistance(next, 0) - layout.railEndDistance(first, 0), 1E-7);
+		assertEquals(layout.railEndDistance(first, 0), layout.railEndDistance(next, 1));
 
 		// The feeder joins upstream of S. The final arc into S is already reserved.
 		final MovementAuthority run = startRing(simulator, departure, ring);
@@ -377,7 +379,7 @@ final class RouteLockingTest {
 		assertTrue(network.rail(0, 80).isPathProtected());
 		assertTrue(network.rail(0, 130).isBlocked(SIMPLE_TRAIN, DO_NOT_RESERVE));
 		first.reportHeadPosition(130);
-		assertEquals(3, network.first.siding.getSignalingPlan().routes().endingAt(1).sections().size());
+		assertEquals(3, network.first.siding.getSignalingPlan().routes().endingAt(1).rails().size());
 		assertFalse(network.rail(80, 100).isPathProtected());
 		assertTrue(network.rail(0, 80).isPathProtected());
 		assertTrue(network.rail(0, 130).isBlocked(SIMPLE_TRAIN, PRE_RESERVE));
@@ -694,7 +696,7 @@ final class RouteLockingTest {
 		network.color(80, 100, 5);
 		final var owner = network.begin(network.first);
 		final var block = network.first.siding.getSignalingPlan().routes().endingAt(1);
-		assertEquals(3, block.sections().size());
+		assertEquals(3, block.rails().size());
 		assertEquals(4, block.lastSectionByResource().size());
 		final var locks = new TrainSignaling.ActiveRouteLocks();
 		final int[] tailAt = {0, 80, 100};
@@ -707,7 +709,7 @@ final class RouteLockingTest {
 				for (int i = 0; i < 3; i++) {
 					uses[i] = new TrainSignaling.RouteLockUse(owner, 1, block);
 					locks.register(uses[i]);
-					assertFalse(uses[i].releaseThrough(tailAt[firstUnreleased[i]], 0));
+					assertFalse(uses[i].releaseThrough(tailAt[firstUnreleased[i]]));
 				}
 				for (int step = 0; step <= 3; step++) {
 					assertEquals(step < 3, locks.contains(block.ordinaryPair()));
@@ -732,15 +734,15 @@ final class RouteLockingTest {
 		final var leader = new TrainSignaling.RouteLockUse(owner, 1, block);
 		final var follower = new TrainSignaling.RouteLockUse(owner, 1, block);
 		locks.register(leader);
-		assertFalse(leader.releaseThrough(100, 0));
+		assertFalse(leader.releaseThrough(100));
 		assertFalse(network.rail(0, 80).isPathProtected());
 		locks.register(follower);
 		assertTrue(network.rail(0, 80).isPathProtected());
-		assertFalse(follower.releaseThrough(80, 0));
+		assertFalse(follower.releaseThrough(80));
 		// Compile a second block using just the cleared prefix, with a different exit.
 		network.simulator.pathSignals.add(new SignalLocation(node(80), Angle.E));
 		final var prefix = RouteSequence.compile(network.simulator, plan.vehiclePath()).endingAt(1);
-		assertEquals(1, prefix.sections().size());
+		assertEquals(1, prefix.rails().size());
 		for (final var resource : prefix.lastSectionByResource().keySet()) assertFalse(resource.isHeld());
 		final var other = new TrainSignaling.RouteLockUse(owner, 1, prefix);
 		locks.register(other);
