@@ -291,8 +291,8 @@ final class RouteLockingTest {
 		assertEquals(2, routes.blocks().size());
 		assertEquals(3, routes.endingAt(1).sections().size());
 		assertEquals(4, routes.endingAt(2).sections().size());
-		assertEquals(signal, routes.endingAt(2).entrance());
-		assertEquals(signal, routes.endingAt(2).exit());
+		assertEquals(signal, routes.endingAt(2).endpoints().entrance());
+		assertEquals(signal, routes.endingAt(2).endpoints().exit());
 		assertSame(routes.endingAt(2), routes.endingAt(1002));
 		assertEquals(routes.repeatLength() * 1000, routes.offsetAt(1002), 1E-7);
 		assertEquals(routes.repeatLength(), routes.endingAt(2).sections().getLast().endDistance() -
@@ -428,6 +428,7 @@ final class RouteLockingTest {
 		network.simulator.pathSignals.clear();
 		network.simulator.pathSignals.add(new SignalLocation(node(100), Angle.E));
 		network.simulator.pathSignals.add(new SignalLocation(node(180), Angle.E));
+		network.simulator.movingBlockEntrances.add(new SignalLocation(node(100), Angle.E));
 		final MovementAuthority direct = startVia(network, 71, 100, 180, 210);
 		final MovementAuthority indirect = startVia(network, 73, 100, 130, 140, 180, 210);
 		assertTrue(direct.tryNextBlock());
@@ -636,5 +637,120 @@ final class RouteLockingTest {
 		assertEquals(limit, run.waitingPosition());
 		run.reportHeadPosition(limit);
 		assertTrue(run.tryNextBlock());
+	}
+
+	@Test void remoteColorStaysExclusiveAcrossTheChangeOfEndsAndUntilTheReturnTailClears() {
+		final Network network = new Network();
+		network.connectConflict();
+		for (int x : new int[]{180, 140}) network.simulator.pathSignals.add(new SignalLocation(node(x), Angle.W));
+		final MovementAuthority first = network.arrive();
+		final MovementAuthority other = network.begin(network.second);
+		assertTrue(first.tryDeparture(130, 210, 210));
+		assertTrue(first.tryNextBlock());
+		assertFalse(first.tryTurnback(6, 385, 385));
+		first.reportHeadPosition(210);
+		assertFalse(other.tryNextBlock());
+		assertFalse(first.tryTurnback(5, 385, 385));
+		assertTrue(first.tryTurnback(6, 385, 385));
+		assertTrue(first.tryTurnback(6, 385, 385));
+		assertEquals(6, first.grantedThrough());
+		assertFalse(other.tryNextBlock());
+		first.reportHeadPosition(220);
+		assertFalse(other.tryNextBlock());
+		first.reportHeadPosition(250);
+		assertFalse(other.tryNextBlock());
+		assertTrue(first.tryNextBlock());
+		first.reportHeadPosition(289.999);
+		assertFalse(other.tryNextBlock());
+		first.reportHeadPosition(290);
+		assertTrue(other.tryNextBlock());
+	}
+
+	@Test void turnbackCannotTransferAnotherTrainsColorOnTheSecondBlock() {
+		final Network network = new Network();
+		SidingPathInputTest.placeOrdinaryRail(network.simulator, 180, 300);
+		network.color(140, 180, 8);
+		network.color(180, 300, 8);
+		network.color(300, 380, 8);
+		for (int x : new int[]{180, 140}) network.simulator.pathSignals.add(new SignalLocation(node(x), Angle.W));
+		final MovementAuthority first = network.arrive();
+		final MovementAuthority other = network.begin(network.second);
+		assertTrue(first.tryDeparture(130, 210, 210));
+		assertTrue(first.tryNextBlock());
+		first.reportHeadPosition(210);
+		assertTrue(other.tryNextBlock());
+		assertFalse(first.tryTurnback(6, 385, 385));
+		assertEquals(4, first.grantedThrough());
+		assertEquals(1, first.activeUseCount());
+		assertTrue(network.rail(180, 210).isPathProtected());
+		// The second train's path starts at x=300.
+		other.reportHeadPosition(90);
+		assertTrue(first.tryTurnback(6, 385, 385));
+	}
+
+	@Test void removingAnyApprovedUsePreservesEveryRemainingRailAndColor() {
+		final Network network = new Network();
+		network.color(0, 80, 5);
+		network.color(80, 100, 5);
+		final var owner = network.begin(network.first);
+		final var block = network.first.siding.getSignalingPlan().routes().endingAt(1);
+		assertEquals(3, block.sections().size());
+		assertEquals(4, block.lastSectionByResource().size());
+		final var locks = new TrainSignaling.ActiveRouteLocks();
+		final int[] tailAt = {0, 80, 100};
+		final int[][] orders = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+		// Exercise only the committed index. The owner is immaterial for these removal permutations.
+		for (int a = 0; a <= 2; a++) for (int b = 0; b <= a; b++) for (int c = 0; c <= b; c++) {
+			final int[] firstUnreleased = {a, b, c};
+			for (int[] order : orders) {
+				final var uses = new TrainSignaling.RouteLockUse[3];
+				for (int i = 0; i < 3; i++) {
+					uses[i] = new TrainSignaling.RouteLockUse(owner, 1, block);
+					locks.register(uses[i]);
+					assertFalse(uses[i].releaseThrough(tailAt[firstUnreleased[i]], 0));
+				}
+				for (int step = 0; step <= 3; step++) {
+					assertEquals(step < 3, locks.contains(block.ordinaryPair()));
+					for (final var resource : block.lastSectionByResource().entrySet()) {
+						boolean expected = false;
+						for (int i = step; i < 3; i++) expected |= firstUnreleased[order[i]] <= resource.getValue();
+						assertEquals(expected, resource.getKey().isHeld());
+					}
+					if (step < 3) locks.release(uses[order[step]]);
+				}
+			}
+		}
+	}
+
+	@Test void removingTheLastFollowerDoesNotTakeBackAReassignedPrefix() {
+		final Network network = new Network();
+		network.color(0, 80, 5);
+		final var owner = network.begin(network.first);
+		final var plan = network.first.siding.getSignalingPlan();
+		final var block = plan.routes().endingAt(1);
+		final var locks = new TrainSignaling.ActiveRouteLocks();
+		final var leader = new TrainSignaling.RouteLockUse(owner, 1, block);
+		final var follower = new TrainSignaling.RouteLockUse(owner, 1, block);
+		locks.register(leader);
+		assertFalse(leader.releaseThrough(100, 0));
+		assertFalse(network.rail(0, 80).isPathProtected());
+		locks.register(follower);
+		assertTrue(network.rail(0, 80).isPathProtected());
+		assertFalse(follower.releaseThrough(80, 0));
+		// Compile a second block using just the cleared prefix, with a different exit.
+		network.simulator.pathSignals.add(new SignalLocation(node(80), Angle.E));
+		final var prefix = RouteSequence.compile(network.simulator, plan.vehiclePath()).endingAt(1);
+		assertEquals(1, prefix.sections().size());
+		for (final var resource : prefix.lastSectionByResource().keySet()) assertFalse(resource.isHeld());
+		final var other = new TrainSignaling.RouteLockUse(owner, 1, prefix);
+		locks.register(other);
+		locks.release(follower);
+		assertTrue(network.rail(100, 130).isPathProtected());
+		assertFalse(network.rail(80, 100).isPathProtected());
+		for (final var resource : prefix.lastSectionByResource().keySet()) assertTrue(resource.isHeld());
+		locks.release(leader);
+		for (final var resource : prefix.lastSectionByResource().keySet()) assertTrue(resource.isHeld());
+		locks.release(other);
+		for (final var resource : block.lastSectionByResource().keySet()) assertFalse(resource.isHeld());
 	}
 }

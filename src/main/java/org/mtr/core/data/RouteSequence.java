@@ -12,13 +12,23 @@ import java.util.Map;
 record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex, double repeatLength) {
 	record EndpointPair(SignalLocation entrance, boolean virtualEntrance, SignalLocation exit) {}
 	record Section(Rail rail, double endDistance) {}
-	record RouteBlock(SignalLocation entrance, boolean virtualEntrance, SignalLocation exit, boolean forcedStop,
+	record RouteBlock(EndpointPair endpoints, boolean forcedStop, boolean allowsFollowing,
 			List<Section> sections, Map<TrainSignaling.ConflictResource, Integer> lastSectionByResource) {
 
 		// Arrival at a turnback or depot is unique to this run and exit number.
 		// Such an arrival never competes for the ordinary AB name.
 		@Nullable EndpointPair ordinaryPair() {
-			return forcedStop ? null : new EndpointPair(entrance, virtualEntrance, exit);
+			return forcedStop ? null : endpoints;
+		}
+
+		// The same directed entrance fixes the direction of every successive rail.
+		// Distances along the two siding paths can differ by an arbitrary offset.
+		boolean sameRails(RouteBlock other) {
+			if (sections.size() != other.sections.size()) return false;
+			for (int i = 0; i < sections.size(); i++) {
+				if (sections.get(i).rail != other.sections.get(i).rail) return false;
+			}
+			return true;
 		}
 
 		double waitingPosition(double previousLimit, double offset, double signalSetback) {
@@ -65,8 +75,11 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex, doubl
 			rail.indexRouteResources(lastSections, sections.size());
 			sections.add(new Section(rail, path.getEndDistance() + (step < count ? 0 : repeatLength)));
 			if (!forcedStop && !simulator.pathSignals.contains(exit)) continue;
-			blocks.add(new RouteBlock(entrance, !simulator.pathSignals.contains(entrance), exit, forcedStop,
-					List.copyOf(sections), Map.copyOf(lastSections)));
+			final boolean virtualEntrance = !simulator.pathSignals.contains(entrance);
+			// First sharing trial: ordinary forward routes, each rail once, no color exemptions.
+			final boolean allowsFollowing = !virtualEntrance && !forcedStop && !repeats && simulator.movingBlockEntrances.contains(entrance) &&
+					sections.stream().noneMatch(section -> section.rail.hasSignalColors()) && lastSections.size() == sections.size();
+			blocks.add(new RouteBlock(new EndpointPair(entrance, virtualEntrance, exit), forcedStop, allowsFollowing, List.copyOf(sections), Map.copyOf(lastSections)));
 			if (step >= count) break;
 			if (repeats && index >= restart && firstRepeatedBlock < 0) firstRepeatedBlock = blocks.size();
 			sections.clear();

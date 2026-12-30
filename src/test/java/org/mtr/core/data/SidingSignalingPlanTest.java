@@ -65,9 +65,17 @@ final class SidingSignalingPlanTest {
 		}
 
 		void findMainRoute() {
+			findMainRoute(lastPlatform);
+		}
+
+		void findMainRoute(Platform... destinations) {
 			((SidingCommon) siding).bindArea(depot);
 			final var search = new ObjectArrayList<SidingPathFinder<Platform, Platform>>();
-			search.add(new SidingPathFinder<>(simulator, firstPlatform, lastPlatform, 0));
+			Platform startPlatform = firstPlatform;
+			for (Platform destination : destinations) {
+				search.add(new SidingPathFinder<>(simulator, startPlatform, destination, search.size()));
+				startPlatform = destination;
+			}
 			for (int i = 0; i < 100 && !search.isEmpty(); i++) {
 				SidingPathFinder.findPathTick(depot.getPath(), search, 0, () -> {}, (start, end) -> fail("No main route"));
 			}
@@ -76,7 +84,11 @@ final class SidingSignalingPlanTest {
 		}
 
 		SidingSignalingPlan refresh() {
-			siding.generateRoute(firstPlatform, lastPlatform, 1, 0);
+			return refresh(lastPlatform);
+		}
+
+		SidingSignalingPlan refresh(Platform destination) {
+			siding.generateRoute(firstPlatform, destination, 1, 0);
 			assertNull(siding.getSignalingPlan());
 			siding.iterateVehicles(vehicle -> fail("Previous run survived regeneration"));
 			for (int i = 0; i < 100 && siding.getSignalingPlan() == null; i++) assertFalse(siding.tick());

@@ -17,6 +17,7 @@ import static org.mtr.core.data.TrainSimulationTestSupport.readVehicleNumber;
 import static org.mtr.core.data.TrainSimulationTestSupport.tickSimulator;
 import static org.mtr.core.data.TrainSimulationTestSupport.trainPositionFrames;
 
+/** Compact station boundary cases. TurnbackBranchTest exercises four-car branch transfers. */
 final class StationAuthorityTest {
 	@TempDir Path temporaryDirectory;
 	private int number;
@@ -32,8 +33,18 @@ final class StationAuthorityTest {
 		double obstacleTail = Double.NaN;
 
 		Service(int dwell, int... signals) throws Exception {
+			this(dwell, signals, new int[0]);
+		}
+
+		Service(int dwell, int[] signals, int[] returnSignals) throws Exception {
+			this(dwell, signals, returnSignals, 10);
+		}
+
+		Service(int dwell, int[] signals, int[] returnSignals, int length) throws Exception {
+			line.siding.setVehicleCars(ObjectArrayList.of(new VehicleCar("test", length, 2, 100, 0, 0, 0, 0)));
 			positions = trainPositionFrames(simulator);
 			for (int signal : signals) simulator.pathSignals.add(new SignalLocation(node(signal), Angle.E));
+			for (int signal : returnSignals) simulator.pathSignals.add(new SignalLocation(node(signal), Angle.W));
 			line.firstPlatform.setDwellTime(dwell);
 			final SignalModification color = new SignalModification(node(140), node(180), false);
 			color.putColorToAdd(5);
@@ -48,7 +59,7 @@ final class StationAuthorityTest {
 			train = line.spawn();
 			data = train.getVehicleExtraData();
 			train.simulate(50, positions, null);
-			assertEquals(45, head());
+			assertEquals((80 + length) / 2.0, head());
 		}
 
 		double head() { return readVehicleNumber(train, "railProgress"); }
@@ -100,6 +111,15 @@ final class StationAuthorityTest {
 			assertEquals(130, head());
 			assertFalse(train.isMoving());
 			assertEquals(0, readVehicleNumber(train, "elapsedDwellTime"));
+		}
+
+		void arriveAtTurnback() {
+			arrive(50);
+			advance(10050);
+			for (int i = 0; i < 500 && train.isMoving(); i++) tick(50);
+			assertEquals(210, head());
+			assertFalse(train.isMoving());
+			assertFalse(train.getReversed());
 		}
 
 		void advance(int millis) {
@@ -391,30 +411,69 @@ final class StationAuthorityTest {
 	}
 
 	@Test
-	void aTurnbackCannotBorrowOrdinaryStationClearance() throws Exception {
-		final Service s = new Service(10000, 130, 140, 180, 210);
-		s.arrive(50);
-		s.advance(10050);
-		for (int i = 0; i < 500 && s.train.isMoving(); i++) s.tick(50);
-		assertEquals(210, s.head());
+	void turnbackNeedsTheWholeExitBeforeClosingAndKeepsThePlatformUntilTailClear() throws Exception {
+		final Service s = new Service(10000, new int[]{130, 140, 180, 210}, new int[]{210, 180, 140, 130});
+		s.arriveAtTurnback();
+		final var authority = s.authority();
+		final Rail platform = s.rail(180, 210);
+		assertFalse(authority.tryNextBlock());
+		assertFalse(authority.tryDeparture(210, 385, 385));
+		assertEquals(258, authority.requiredTurnbackPosition(6));
+		assertFalse(authority.tryTurnback(6, 257.999, 385));
+		assertFalse(authority.tryTurnback(6, 385, 257.999));
+		s.obstacleTail = 145;
 		s.advance(15000);
 		assertTrue(s.open());
-		assertEquals(4, s.authority().grantedThrough());
+		assertEquals(4, authority.grantedThrough());
+		assertEquals(210, authority.waitingPosition());
+		assertTrue(platform.isPathProtected());
+		assertFalse(s.rail(140, 180).isPathProtected());
 		assertFalse(s.train.getReversed());
 		assertEquals(210, s.head());
+
+		s.obstacleTail = Double.NaN;
+		s.tick(50);
+		assertTrue(s.open());
+		s.tick(50);
+		assertFalse(s.open());
+		assertEquals(6, authority.grantedThrough());
+		assertEquals(272, authority.waitingPosition());
+		assertEquals(3, authority.activeUseCount());
+		assertTrue(s.rail(140, 180).isPathProtected());
+		assertFalse(s.rail(130, 140).isPathProtected());
+		for (int i = 0; i < 83; i++) {
+			s.tick(50);
+			assertTrue(platform.isPathProtected());
+			assertEquals(210, s.head());
+			assertFalse(s.train.getReversed());
+		}
+		s.tick(50);
+		assertEquals(220 + SidingCommon.ACCELERATION_DEFAULT, s.head());
+		assertTrue(s.train.getReversed());
+		assertTrue(platform.isPathProtected());
+		assertEquals(2, authority.activeUseCount());
+		assertEquals(272, s.data.getStoppingPoint());
+		for (int i = 0; i < 200 && s.head() < 250; i++) {
+			assertTrue(platform.isPathProtected());
+			s.tick(50);
+		}
+		assertTrue(s.head() >= 250);
+		assertFalse(platform.isPathProtected());
 	}
 
 	@Test
-	void scheduledDispatchBlockedAtTheFirstSignalObservesOnlyOneWindow() throws Exception {
+	void scheduledDispatchWaitsForTheFirstRouteWithoutHoldingAnyRail() throws Exception {
 		final Service s = new Service(10000, 130, 140, 180);
 		s.scheduleFirstDeparture();
 		s.putObstacle(100, 130, 12);
 		tickSimulator(s.simulator, 50L);
 		assertNull(s.authority());
 		assertEquals(45, s.head());
-		for (int i = 0; i < 200; i++) tickSimulator(s.simulator, 50L);
-		assertEquals(45, s.head(), "current timetable behavior: no retry for a missed slot");
-		assertNull(s.authority());
+		assertFalse(s.rail(0, 80).isPathProtected());
+		tickSimulator(s.simulator, 50L);
+		assertTrue(s.train.isMoving());
+		assertEquals(1050, s.train.getSidingDepartureTime());
+		assertEquals(1, s.authority().grantedThrough());
 	}
 
 	@Test
@@ -443,8 +502,8 @@ final class StationAuthorityTest {
 			near.scheduleFirstDeparture();
 			near.putObstacle(0, 80, 60);
 			for (int i = 0; i < 201; i++) tickSimulator(near.simulator, 50L);
-			assertEquals(45, near.head(), "neither mode retries a missed departure on the following tick");
-			assertNull(near.authority());
+			assertEquals(pbs, near.train.getIsOnRoute());
+			assertEquals(pbs, near.authority() != null);
 
 			final Service far = new Service(10000, pbs ? new int[]{80, 130, 140, 180} : new int[]{});
 			far.scheduleFirstDeparture();
@@ -476,5 +535,143 @@ final class StationAuthorityTest {
 		assertEquals(2, s.authority().grantedThrough());
 		assertEquals(130, s.data.getStoppingPoint());
 		assertFalse(s.rail(130, 140).isPathProtected());
+	}
+
+	@Test
+	void returnGapIsMeasuredInTheReverseDirectionAndRecheckedBeforeChangingEnds() throws Exception {
+		final Service s = new Service(10000, new int[]{130, 140, 180}, new int[]{180, 140});
+		s.arriveAtTurnback();
+		s.advance(5800);
+		assertTrue(s.open());
+		s.tick(50);
+		assertFalse(s.open());
+		assertEquals(6, s.authority().grantedThrough());
+		s.advance(4150);
+		// The obstacle's east end at x=154.001 is at 265.999 on the way back.
+		s.obstacleTail = 144.001;
+		s.tick(50);
+		assertFalse(s.open());
+		assertEquals(210, s.head());
+		assertFalse(s.train.getReversed());
+		assertTrue(s.rail(180, 210).isPathProtected());
+		assertTrue(s.rail(140, 180).isPathProtected());
+		assertEquals(3, s.authority().activeUseCount());
+		s.obstacleTail = 144;
+		s.tick(50);
+		assertEquals(210, s.head());
+		s.tick(50);
+		assertTrue(s.train.getReversed());
+		assertEquals(220 + SidingCommon.ACCELERATION_DEFAULT, s.head());
+		assertEquals(6, s.authority().grantedThrough());
+	}
+
+	@Test
+	void returnToDepotReleasesTheRunWithOrWithoutReturnSignals() throws Exception {
+		for (int[] west : new int[][]{ {}, {210, 180, 140, 130, 100, 80} }) {
+			final Service s = new Service(10000, new int[]{130, 140, 180, 210}, west);
+			s.arriveAtTurnback();
+			final var authority = s.authority();
+			final var routes = s.line.siding.getSignalingPlan().routes();
+			assertNull(routes.endingAt(4).ordinaryPair());
+			assertEquals(west.length == 0, routes.endingAt(5).endpoints().virtualEntrance());
+			s.advance(10050);
+			assertTrue(s.train.getReversed());
+			assertTrue(s.train.isMoving());
+			assertEquals(west.length == 0 ? 5 : 6, authority.grantedThrough());
+			assertEquals(west.length == 0, s.rail(0, 80).isPathProtected());
+			for (int i = 0; i < 600 && s.train.getIsOnRoute(); i++) s.tick(50);
+			assertFalse(s.train.getIsOnRoute());
+			assertEquals(45, s.head());
+			assertFalse(s.train.getReversed());
+			assertNull(s.authority());
+			assertEquals(0, authority.activeUseCount());
+			assertTrue(s.simulator.rails.stream().noneMatch(Rail::isPathProtected));
+			s.dispatch();
+			assertNotSame(authority, s.authority());
+			assertTrue(s.rail(0, 80).isPathProtected());
+		}
+	}
+
+	@Test
+	void turnbackTransfersBothRailsUnderTheTrainAndDoesNotLoseTheColor() throws Exception {
+		final Service s = new Service(10000, new int[]{130, 140, 180, 210}, new int[]{210, 180, 140, 130}, 34);
+		s.arriveAtTurnback();
+		final Rail approach = s.rail(140, 180);
+		final Rail platform = s.rail(180, 210);
+		assertTrue(approach.isPathProtected());
+		assertTrue(platform.isPathProtected());
+		assertEquals(2, s.authority().activeUseCount());
+		assertEquals(282, s.authority().requiredTurnbackPosition(6));
+		s.advance(5850);
+		assertFalse(s.open());
+		assertEquals(7, s.authority().grantedThrough());
+		assertEquals(282, s.authority().waitingPosition());
+		assertTrue(approach.isBlocked(71, Rail.BlockReservation.PRE_RESERVE));
+		assertFalse(approach.hasSimpleReservation());
+		s.advance(4200);
+		assertTrue(s.train.getReversed());
+		assertEquals(244 + SidingCommon.ACCELERATION_DEFAULT, s.head());
+		assertTrue(approach.isPathProtected());
+		assertTrue(platform.isPathProtected());
+		assertEquals(3, s.authority().activeUseCount());
+		for (int i = 0; i < 300 && s.head() < 274; i++) s.tick(50);
+		assertFalse(platform.isPathProtected());
+		assertTrue(approach.isPathProtected());
+		for (int i = 0; i < 300 && s.head() < 314; i++) s.tick(50);
+		assertFalse(approach.isPathProtected());
+	}
+
+	@Test
+	void scheduledRoundTripPreservesTheBodyAndReturnsToTheDepotAtBothStepSizes() throws Exception {
+		for (long step : new long[]{50, 1000}) {
+			final Service s = new Service(10000, new int[]{130, 140, 180}, new int[]{180, 140, 130});
+			s.scheduleFirstDeparture();
+			tickSimulator(s.simulator, step);
+			assertTrue(s.train.isMoving());
+			boolean opened = false, closed = false, reversed = false;
+			for (long elapsed = 0; elapsed < 90000 && s.train.getIsOnRoute(); elapsed += step) {
+				tickSimulator(s.simulator, step);
+				if (s.head() == 210) {
+					assertFalse(s.train.getReversed());
+					if (s.open()) opened = true;
+					else if (opened) {
+						closed = true;
+						assertEquals(6, s.authority().grantedThrough());
+					}
+				}
+				if (s.train.getReversed() && !reversed) {
+					assertTrue(closed);
+					assertEquals(220 + SidingCommon.ACCELERATION_DEFAULT, s.head());
+					reversed = true;
+				}
+				if (s.head() == 210 || s.head() == 220 + SidingCommon.ACCELERATION_DEFAULT) {
+					assertTrue(s.rail(180, 210).isPathProtected());
+					final VehiclePosition body = Data.tryGet(s.positions.getLast(), node(180), node(210));
+					assertNotNull(body);
+					assertTrue(body.getClosestOverlap(20.1, 29.9, false, Long.MAX_VALUE) >= 0);
+					assertEquals(-1, body.getClosestOverlap(0, 19.9, false, Long.MAX_VALUE));
+				}
+			}
+			assertTrue(reversed);
+			assertFalse(s.train.getIsOnRoute());
+			assertEquals(45, s.head());
+			assertNull(s.authority());
+			assertTrue(s.simulator.rails.stream().noneMatch(Rail::isPathProtected));
+		}
+	}
+
+	@Test
+	void regenerationDuringTurnbackClosingReleasesBothDirections() throws Exception {
+		final Service s = new Service(10000, new int[]{130, 140, 180}, new int[]{180, 140});
+		s.arriveAtTurnback();
+		s.advance(5850);
+		final var old = s.authority();
+		assertEquals(3, old.activeUseCount());
+		assertFalse(s.train.getReversed());
+		s.line.refresh();
+		assertNull(s.authority());
+		assertEquals(0, old.activeUseCount());
+		assertFalse(old.tryTurnback(6, 385, 385));
+		assertTrue(s.simulator.rails.stream().noneMatch(Rail::isPathProtected));
 	}
 }

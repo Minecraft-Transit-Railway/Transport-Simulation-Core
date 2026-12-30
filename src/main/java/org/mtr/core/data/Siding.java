@@ -63,6 +63,11 @@ public final class Siding extends SidingSchema implements Utilities {
 	 */
 	private final LongArrayList departures = new LongArrayList();
 	private final LongArrayList tempReturnTimes = new LongArrayList();
+
+	// A ready train may wait for access. The timetable request owns no route resources.
+	private static final long MAX_DISPATCH_DELAY_MILLIS = MILLIS_PER_MINUTE;
+	private @Nullable WaitingDeparture waitingDeparture;
+
 	/**
 	 * Current path speed changes, used for calculating duration along path
 	 */
@@ -99,6 +104,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	public void clearIdleVehicles() {
+		waitingDeparture = null;
 		final ObjectIterator<Long2ObjectMap.Entry<Vehicle>> iterator = vehicleIdMap.long2ObjectEntrySet().fastIterator();
 		while (iterator.hasNext()) {
 			final Long2ObjectMap.Entry<Vehicle> entry = iterator.next();
@@ -171,6 +177,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	public void clearActiveVehicles() {
+		waitingDeparture = null;
 		vehicleIdMap.values().forEach(this::endSignalingRun);
 		vehicleIdMap.clear();
 	}
@@ -283,16 +290,7 @@ public final class Siding extends SidingSchema implements Utilities {
 				if (trainsAtDepot > 1) {
 					trainsToRemove.add(vehicle);
 				} else if (!pathSidingToMainRoute.isEmpty() && !getIsManual()) {
-					final int departureIndex = matchDeparture();
-					if (departureIndex >= 0 && departureIndex < departures.size()) {
-						if (!transportMode.continuousMovement && vehicleIdMap.values().stream().anyMatch(checkVehicle -> checkVehicle.getDepartureIndex() == departureIndex)) {
-							if (millisElapsed <= MILLIS_PER_HOUR) {
-								log.debug("Already deployed vehicle from {} for departure index {}", getDepotName(), departureIndex);
-							}
-						} else {
-							vehicle.tryStartUp(departureIndex, departures.getLong(departureIndex), vehiclePositions);
-						}
-					}
+					tryDispatch(vehicle, area, millisElapsed, vehiclePositions);
 				}
 
 				if (getIsManual()) {
@@ -300,6 +298,8 @@ public final class Siding extends SidingSchema implements Utilities {
 				}
 			}
 		}
+
+		if (vehiclePositions != null && (trainsAtDepot == 0 || getIsManual() || pathSidingToMainRoute.isEmpty())) waitingDeparture = null;
 
 		if (defaultPathData != null && !vehicleCars.isEmpty() && spawnTrain && (getIsUnlimited() || vehicleIdMap.size() < getMaxVehicles())) {
 			final Vehicle vehicle = new Vehicle(createExtraData(area, defaultPathData), this, transportMode, (Simulator) data);
@@ -583,6 +583,66 @@ public final class Siding extends SidingSchema implements Utilities {
 				}
 			}
 		}
+	}
+
+	private void tryDispatch(Vehicle vehicle, Depot depot, long millisElapsed,
+	                         @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
+		final WaitingDeparture request;
+		final int departureIndex;
+		if (vehiclePositions != null && signalingPlan != null && signalingPlan.routes() != null &&
+				transportMode == TransportMode.TRAIN && !depot.getRepeatInfinitely() && data instanceof Simulator simulator) {
+			request = selectPathDeparture(simulator, depot, millisElapsed);
+			waitingDeparture = null;
+			if (request == null) return;
+			departureIndex = request.departureIndex;
+		} else {
+			request = null;
+			departureIndex = matchDeparture();
+			if (departureIndex < 0) return;
+		}
+
+		if (!transportMode.continuousMovement && vehicleIdMap.values().stream().anyMatch(other -> other.getDepartureIndex() == departureIndex)) {
+			if (millisElapsed <= MILLIS_PER_HOUR) log.debug("Already deployed vehicle from {} for departure index {}", getDepotName(), departureIndex);
+			return;
+		}
+		final long scheduledMillis = request == null ? departures.getLong(departureIndex) : request.scheduledMillis;
+		if (!vehicle.tryStartUp(departureIndex, scheduledMillis, vehiclePositions) && request != null) waitingDeparture = request;
+	}
+
+	private record WaitingDeparture(int departureIndex, long scheduledMillis, long timetableOffset, long repeatInterval, boolean realTime) {
+	}
+
+	// Select the most recent occurrence, including across midnight. A new request must have
+	// actually fallen in this tick's (now - millisElapsed, now] window. Never replay missed slots.
+	@Nullable
+	private WaitingDeparture selectPathDeparture(Simulator simulator, Depot depot, long millisElapsed) {
+		final long repeatInterval = getRepeatInterval(MILLIS_PER_DAY);
+		if (departures.isEmpty() || repeatInterval <= 0) return null;
+		final long now = simulator.getCurrentMillis();
+		int index = 0;
+		long age = repeatInterval;
+		for (int i = 0; i < departures.size(); i++) {
+			final long elapsed = Math.floorMod(now - departures.getLong(i), repeatInterval);
+			if (elapsed < age) {
+				index = i;
+				age = elapsed;
+			}
+		}
+
+		// Past half the period, circularDifference would interpret a late vehicle as early.
+		final long maxDelay = Math.min(MAX_DISPATCH_DELAY_MILLIS, repeatInterval / 2);
+		if (age >= maxDelay) return null;
+
+		// setGameTime rewrites the timetable. Compare the slot relative to game midnight
+		// without refreshing the original deadline at every clock correction.
+		final boolean realTime = depot.getUseRealTime();
+		final long offset = departures.getLong(index) - (realTime ? 0 : simulator.getMillisOfGameMidnight());
+		if (waitingDeparture != null && waitingDeparture.departureIndex == index && waitingDeparture.timetableOffset == offset &&
+				waitingDeparture.repeatInterval == repeatInterval && waitingDeparture.realTime == realTime &&
+				now >= waitingDeparture.scheduledMillis && now - waitingDeparture.scheduledMillis < maxDelay) {
+			return waitingDeparture;
+		}
+		return age < millisElapsed ? new WaitingDeparture(index, now - age, offset, repeatInterval, realTime) : null;
 	}
 
 	private int matchDeparture() {

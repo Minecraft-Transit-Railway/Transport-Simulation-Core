@@ -29,6 +29,13 @@ record VehiclePathLayout(ObjectImmutableList<PathData> path, int repeatStartInde
 		return new VehiclePathLayout(new ObjectImmutableList<>(path), departure.size(), repeatEndIndex, (repeatInfinitely ? mainRoute : arrival).getLast().getEndDistance());
 	}
 
+	// A short turnback can put part of the train on another branch. TSC reverses
+	// on the first rail and places the whole body along the outgoing path.
+	boolean isSupportedTurnback(int firstReturnIndex) {
+		return repeatEndIndex == 0 && firstReturnIndex > 0 && firstReturnIndex < path.size() &&
+				path.get(firstReturnIndex - 1).isOppositeRail(path.get(firstReturnIndex));
+	}
+
 	int physicalRailCount() {
 		return repeatEndIndex == 0 ? path.size() : repeatEndIndex;
 	}

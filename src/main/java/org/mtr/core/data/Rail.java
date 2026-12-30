@@ -488,6 +488,10 @@ public final class Rail extends RailSchema {
 		}
 	}
 
+	boolean hasSignalColors() {
+		return !signalColors.isEmpty();
+	}
+
 	boolean hasPathColorGroup(ConflictResource resource) {
 		return pathColorGroups != null && pathColorGroups.containsValue(resource);
 	}

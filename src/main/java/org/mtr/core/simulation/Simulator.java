@@ -18,6 +18,7 @@ import org.mtr.core.tool.Utilities;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Per-dimension simulation engine — one {@link Simulator} per Minecraft world / dimension.
@@ -37,6 +38,7 @@ public class Simulator extends Data implements Utilities {
 	// Sampled by each train siding when its route is published.
 	public final TrainSignaling trainSignaling = new TrainSignaling(this);
 	public final ObjectOpenHashSet<SignalLocation> pathSignals = new ObjectOpenHashSet<>();
+	public final ObjectOpenHashSet<SignalLocation> movingBlockEntrances = new ObjectOpenHashSet<>();
 	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
 	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
 	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();
@@ -48,10 +50,14 @@ public class Simulator extends Data implements Utilities {
 	public final Long2ObjectOpenHashMap<Landmark> landmarkIdMap = new Long2ObjectOpenHashMap<>();
 
 	public boolean hasOtherTrainOnRail(Position first, Position second, double length, long vehicleId) {
+		return anyTrainPositionMatches(first, second, positions -> positions.getClosestOverlap(0, length, false, vehicleId) >= 0);
+	}
+
+	public boolean anyTrainPositionMatches(Position first, Position second, Predicate<VehiclePosition> matches) {
 		final boolean reversed = first.compareTo(second) > 0;
 		for (final var frame : vehiclePositions.get(TransportMode.TRAIN.ordinal())) {
 			final VehiclePosition positions = Data.tryGet(frame, reversed ? second : first, reversed ? first : second);
-			if (positions != null && positions.getClosestOverlap(0, length, false, vehicleId) >= 0) return true;
+			if (positions != null && matches.test(positions)) return true;
 		}
 		return false;
 	}

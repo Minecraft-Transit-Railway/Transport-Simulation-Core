@@ -355,9 +355,8 @@ public class Vehicle extends VehicleSchema {
 					vehicleExtraData.openDoors();
 					lastMovementMillis = simulator.getCurrentMillis();
 				} else if (authority != null) {
-					// A turnback needs a separate transfer of the occupied rails. Never depart it as a forward stop.
-					if (elapsedDwellTime >= doorCloseTime && !isOpposite && !holdDoors && vehiclePositions != null) {
-						tryPlatformDeparture(authority, currentIndex, vehiclePositions);
+					if (elapsedDwellTime >= doorCloseTime && !holdDoors && vehiclePositions != null) {
+						tryScheduledDeparture(authority, currentIndex, isOpposite, vehiclePositions);
 					}
 				} else if (elapsedDwellTime >= doorCloseTime && railBlockedDistance(currentIndex, nextStartDistance, 0, vehiclePositions, true, false) < 0) {
 					if (doorCooldown == 0) {
@@ -409,16 +408,24 @@ public class Vehicle extends VehicleSchema {
 		return vehicleExtraData.getTotalDistance() - (vehicleExtraData.getRailLength() - vehicleExtraData.getTotalVehicleLength()) / 2;
 	}
 
-	private void tryPlatformDeparture(MovementAuthority authority, int currentIndex, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
+	private void tryScheduledDeparture(MovementAuthority authority, int currentIndex, boolean turnback, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
 		// During the closing animation the grant is held. Recheck clearance once the doors are ready.
 		if (vehicleExtraData.getDoorMultiplier() < 0 && doorCooldown > 0) return;
-		final double required = authority.requiredDeparturePosition(railProgress);
+		final double required = turnback ? authority.requiredTurnbackPosition(currentIndex) : authority.requiredDeparturePosition(railProgress);
 		final double followingLimit = followingLimit(currentIndex, required, positions);
-		if (!authority.tryDeparture(railProgress, nextAutomaticStop(currentIndex), followingLimit)) return;
+		final double nextStop = nextAutomaticStop(currentIndex);
+		final boolean authorized = turnback ? authority.tryTurnback(currentIndex, nextStop, followingLimit) :
+				authority.tryDeparture(railProgress, nextStop, followingLimit);
+		if (!authorized) return;
 
 		// Holding a route does not consume this station stop. A failed recheck leaves closed doors closed.
 		if (vehicleExtraData.getDoorMultiplier() > 0) vehicleExtraData.closeDoors();
-		if (doorCooldown == 0) startUp(departureIndex, sidingDepartureTime);
+		if (doorCooldown > 0) return;
+		if (turnback) {
+			railProgress += vehicleExtraData.getTotalVehicleLength();
+			reversed = !reversed;
+		}
+		startUp(departureIndex, sidingDepartureTime);
 	}
 
 	private void resumeFromSignal(MovementAuthority authority, int currentIndex, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
@@ -627,7 +634,7 @@ public class Vehicle extends VehicleSchema {
 	 * </ul>
 	 */
 	private void writeVehiclePositions(int currentIndex, Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions) {
-		final boolean usesSimpleSignals = simulator.trainSignaling.authorityFor(this) == null;
+		final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
 		final @Nullable Position[] minMaxPositions = {null, null};
 		int index = currentIndex;
 
@@ -643,16 +650,19 @@ public class Vehicle extends VehicleSchema {
 			}
 
 			if (!transportMode.continuousMovement) {
-				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, railProgress - vehicleExtraData.getTotalVehicleLength(), railProgress - 0.01);
-				if (blockedBounds.rightDouble() - blockedBounds.leftDouble() > 0.01) {
+				// Dropping even a partial centimeter at a signal would move a follower's target past the real tail gap.
+				final TrainSignaling.RouteLockUse use = authority == null ? null : authority.sharedUseAt(pathData);
+				final double tolerance = use == null ? 0.01 : 0;
+				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, railProgress - vehicleExtraData.getTotalVehicleLength(), railProgress - tolerance);
+				if (blockedBounds.rightDouble() - blockedBounds.leftDouble() > tolerance) {
 					// Include index 0 so a vehicle that has just left the siding reserves its first segment.
 					if (getIsOnRoute()) {
 						Data.put(vehiclePositions, position1, position2, vehiclePosition -> {
 							final VehiclePosition newVehiclePosition = vehiclePosition == null ? new VehiclePosition() : vehiclePosition;
-							newVehiclePosition.addSegment(blockedBounds.leftDouble(), blockedBounds.rightDouble(), id);
+							newVehiclePosition.addSegment(blockedBounds.leftDouble(), blockedBounds.rightDouble(), id, use);
 							return newVehiclePosition;
 						}, Object2ObjectAVLTreeMap::new);
-						if (usesSimpleSignals) {
+						if (authority == null) {
 							pathData.isSignalBlocked(id, Rail.BlockReservation.CURRENTLY_RESERVE);
 						}
 					}

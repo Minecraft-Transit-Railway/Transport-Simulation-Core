@@ -10,16 +10,17 @@ import org.mtr.core.tool.Utilities;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** One writer on the simulator thread. This first integration stage only grants exclusive routes. */
+/** One writer on the simulator thread. Only explicitly enabled, eligible entrances allow same-direction following. */
 public final class TrainSignaling {
 	private static final double SIGNAL_SETBACK_METERS = 8;
 	private static final double FOLLOWING_GAP_METERS = TransportMode.TRAIN.stoppingSpace;
 	private final Map<Vehicle, MovementAuthority> runs = new IdentityHashMap<>();
-	private final Set<EndpointPair> activePairs = new HashSet<>();
+	private final ActiveRouteLocks activeRouteLocks = new ActiveRouteLocks();
 	private final Simulator simulator;
 	private final Set<ConflictResource> simpleTrainProtection = new HashSet<>();
 	private final ObjectArrayList<Siding> simpleSidings = new ObjectArrayList<>();
@@ -76,7 +77,7 @@ public final class TrainSignaling {
 	}
 
 	static final class ConflictResource {
-		// Only one exclusive chain can hold this resource. Its uses are released in route order.
+		// A released prefix can be reassigned while the old route is still active.
 		private @Nullable RouteLockUse lastUse;
 
 		boolean isHeld() {
@@ -84,14 +85,34 @@ public final class TrainSignaling {
 		}
 	}
 
-	private static final class RouteLockUse {
+	static final class RouteLockUse {
+		final MovementAuthority owner;
 		final long exitBoundarySequenceNumber;
 		final RouteBlock block;
-		int firstUnreleasedSection;
+		private int firstUnreleasedSection;
 
-		RouteLockUse(long number, RouteBlock block) {
+		RouteLockUse(MovementAuthority owner, long number, RouteBlock block) {
+			this.owner = owner;
 			exitBoundarySequenceNumber = number;
 			this.block = block;
+		}
+
+		boolean directlyFollows(RouteLockUse previous) {
+			return owner == previous.owner && exitBoundarySequenceNumber == previous.exitBoundarySequenceNumber + 1;
+		}
+
+		boolean tailClearsEntranceGap() {
+			final RouteSequence.Section first = block.sections().getFirst();
+			final double entrance = first.endDistance() - first.rail().railMath.getLength();
+			return owner.committedTailPosition >= entrance + FOLLOWING_GAP_METERS;
+		}
+
+		boolean releaseThrough(double tail, double offset) {
+			while (firstUnreleasedSection < block.sections().size()) {
+				if (tail < block.sections().get(firstUnreleasedSection).endDistance() + offset) return false;
+				firstUnreleasedSection++;
+			}
+			return true;
 		}
 	}
 
@@ -107,7 +128,7 @@ public final class TrainSignaling {
 				siding.getVehicleById(vehicle.getId()) != vehicle || runs.containsKey(vehicle)) {
 			throw new IllegalStateException("Vehicle needs a fresh run on its published PBS path");
 		}
-		final MovementAuthority authority = new MovementAuthority(plan.routes(), vehicle.getId(), data.getTotalVehicleLength(), data.getDefaultPosition());
+		final MovementAuthority authority = new MovementAuthority(plan, vehicle.getId(), data);
 		runs.put(vehicle, authority);
 		return authority;
 	}
@@ -121,28 +142,46 @@ public final class TrainSignaling {
 	}
 
 	final class MovementAuthority {
+		private enum Request { NEXT_BLOCK, DEPARTURE, TURNBACK }
+
 		private final RouteSequence routes;
+		private final VehiclePathLayout layout;
 		private final long vehicleId;
 		private final double trainLength;
 		private final ObjectArrayList<RouteLockUse> activeUses = new ObjectArrayList<>();
 		private long grantedThrough;
 		private double waitingPosition;
-		private double lastHeadPosition;
+		private double reportedHeadPosition;
+		// Admission sees one tail snapshot for the whole PBS phase, even for trains already simulated.
+		private double committedTailPosition;
 		private boolean closed;
 
-		private MovementAuthority(RouteSequence routes, long vehicleId, double trainLength, double initialPosition) {
+		private MovementAuthority(SidingSignalingPlan plan, long vehicleId, VehicleExtraData data) {
 			this.vehicleId = vehicleId;
-			this.routes = routes;
-			this.trainLength = trainLength;
-			waitingPosition = lastHeadPosition = initialPosition;
+			routes = plan.routes();
+			layout = plan.vehiclePath();
+			trainLength = data.getTotalVehicleLength();
+			waitingPosition = reportedHeadPosition = data.getDefaultPosition();
+			committedTailPosition = reportedHeadPosition - trainLength;
 		}
 
 		long grantedThrough() { return grantedThrough; }
 		double waitingPosition() { return waitingPosition; }
 		int activeUseCount() { return activeUses.size(); }
 
+		// Occupancy is published before the release pass, while even a just-cleared use is still present.
+		@Nullable
+		RouteLockUse sharedUseAt(PathData section) {
+			for (final RouteLockUse use : activeUses) {
+				if (section.getEndDistance() <= use.block.sections().getLast().endDistance()) {
+					return use.block.allowsFollowing() ? use : null;
+				}
+			}
+			return null;
+		}
+
 		boolean tryNextBlock() {
-			return extend(true, 0, Double.POSITIVE_INFINITY);
+			return extend(Request.NEXT_BLOCK, 0, Double.POSITIVE_INFINITY);
 		}
 
 		// Each ordinary extension is independent. The first block reaching the stop ends this request,
@@ -161,13 +200,32 @@ public final class TrainSignaling {
 		// The caller supplies the actual stop and external constraints, never a list of locks.
 		boolean tryDeparture(double platformExit, double nextStop, double followingLimit) {
 			final double required = requiredDeparturePosition(platformExit);
-			if (lastHeadPosition != platformExit || !Double.isFinite(required) || !(nextStop >= required)) return false;
-			return extend(false, required, followingLimit);
+			if (reportedHeadPosition != platformExit || !Double.isFinite(required) || !(nextStop >= required)) return false;
+			return extend(Request.DEPARTURE, required, followingLimit);
 		}
 
-		private boolean extend(boolean singleBlock, double required, double followingLimit) {
+		double requiredTurnbackPosition(int firstReturnIndex) {
+			final PathData firstReturn = layout.path().get(firstReturnIndex);
+			// A technical reversal has no platform to clear. Cover the first actual movement.
+			return firstReturn.getRail().isPlatform() ? requiredDeparturePosition(firstReturn.getEndDistance()) :
+					firstReturn.getStartDistance() + trainLength + SidingCommon.ACCELERATION_DEFAULT;
+		}
+
+		boolean tryTurnback(int firstReturnIndex, double nextStop, double followingLimit) {
+			if (!(trainLength > 0) || !layout.isSupportedTurnback(firstReturnIndex) ||
+					layout.path().get(firstReturnIndex).getStartDistance() != reportedHeadPosition) return false;
+			final double required = requiredTurnbackPosition(firstReturnIndex);
+			if (!Double.isFinite(required) || !(nextStop >= required)) return false;
+			return extend(Request.TURNBACK, required, followingLimit);
+		}
+
+		private boolean extend(Request request, double required, double followingLimit) {
 			if (closed || collectingSimpleTrains || !(followingLimit >= required)) return false;
+			final boolean singleBlock = request == Request.NEXT_BLOCK;
+			// Rechecking a grant after the doors close must not acquire a second return route.
 			if (!singleBlock && waitingPosition >= required) return true;
+			final boolean turnback = request == Request.TURNBACK;
+			if (turnback && (grantedThrough == 0 || !routes.endingAt(grantedThrough).forcedStop() || waitingPosition != reportedHeadPosition)) return false;
 			final ObjectArrayList<RouteLockUse> pending = new ObjectArrayList<>();
 			final Set<EndpointPair> pendingPairs = new HashSet<>();
 			final Map<ConflictResource, RouteLockUse> pendingResources = new HashMap<>();
@@ -175,22 +233,28 @@ public final class TrainSignaling {
 			long number = grantedThrough;
 			double candidateLimit = waitingPosition;
 			while (singleBlock || candidateLimit < required) {
-				if (number > 0 && routes.endingAt(number).forcedStop()) return false;
+				if (number > 0 && routes.endingAt(number).forcedStop()) {
+					if (!turnback || number != grantedThrough) return false;
+				}
 				final RouteBlock block = routes.endingAt(++number);
 				if (block == null) return false;
+				final RouteLockUse use = new RouteLockUse(this, number, block);
 				final EndpointPair pair = block.ordinaryPair();
-				if (pair != null && (activePairs.contains(pair) || !pendingPairs.add(pair))) return false;
-				final RouteLockUse use = new RouteLockUse(number, block);
+				if (pair != null && !pendingPairs.add(pair)) return false;
+				final List<RouteLockUse> predecessors = activeRouteLocks.sequenceFor(use);
+				if (turnback && !predecessors.isEmpty()) return false;
+				if (!activeRouteLocks.canAppend(previous, use, predecessors)) return false;
 				for (final RouteSequence.Section section : block.sections()) {
 					final Rail rail = section.rail();
-					if (rail.hasSimpleReservation() || simulator.hasOtherTrainOnRail(rail.getPosition1(), rail.getPosition2(),
-							rail.railMath.getLength(), vehicleId)) return false;
+					if (rail.hasSimpleReservation() || simulator.anyTrainPositionMatches(rail.getPosition1(), rail.getPosition2(),
+							positions -> positions.blocksAdmission(rail.railMath.getLength(), vehicleId, predecessors))) return false;
 				}
 				for (final ConflictResource resource : block.lastSectionByResource().keySet()) {
 					if (simpleTrainProtection.contains(resource)) return false;
 					RouteLockUse holder = pendingResources.put(resource, use);
 					if (holder == null && resource.isHeld()) holder = resource.lastUse;
-					if (holder == null) continue;
+					if (holder == null || predecessors.contains(holder)) continue;
+					if (turnback && heldUnderTrain(holder, resource)) continue;
 					if (holder != previous || !continuesColorGroup(holder.block, block, resource)) return false;
 				}
 				pending.add(use);
@@ -200,12 +264,21 @@ public final class TrainSignaling {
 			}
 
 			// No callbacks, legacy writes or fallible business checks after this point.
-			activePairs.addAll(pendingPairs);
-			pendingResources.forEach((resource, use) -> resource.lastUse = use);
+			for (final RouteLockUse use : pending) activeRouteLocks.register(use);
 			activeUses.addAll(pending);
 			grantedThrough = number;
 			waitingPosition = candidateLimit;
 			return true;
+		}
+
+		// The arrival ends at the old head. On reversal the entire old footprint is
+		// replaced at once. Only this train's old uses may carry over. The outgoing
+		// batch must still acquire every new rail and color, including under the body.
+		private boolean heldUnderTrain(RouteLockUse holder, ConflictResource resource) {
+			if (!activeUses.contains(holder)) return false;
+			if (activeRouteLocks.sequenceFor(holder).size() > 1) return false;
+			final int index = holder.block.lastSectionByResource().get(resource);
+			return holder.block.sections().get(index).endDistance() > reportedHeadPosition - trainLength;
 		}
 
 		// A continuous color reservation crosses the signal without a second acquisition.
@@ -214,34 +287,86 @@ public final class TrainSignaling {
 					next.sections().getFirst().rail().hasPathColorGroup(resource);
 		}
 
-		// Unfolded forward coordinates only. Turnback needs an explicit handover.
+		// The head advances by one train length when a granted turnback takes effect.
 		void reportHeadPosition(double head) {
-			if (closed || !Double.isFinite(head) || head < lastHeadPosition || head > waitingPosition) {
+			if (closed || !Double.isFinite(head) || head < reportedHeadPosition || head > waitingPosition) {
 				throw new IllegalArgumentException("Outside the granted forward interval");
 			}
-			lastHeadPosition = head;
+			reportedHeadPosition = head;
 			if (!simulatingPathBasedTrains) releaseClearedSections();
 		}
 
 		private void releaseClearedSections() {
-			final double tail = lastHeadPosition - trainLength;
+			committedTailPosition = reportedHeadPosition - trainLength;
 			while (!activeUses.isEmpty()) {
 				final RouteLockUse use = activeUses.getFirst();
-				final double offset = routes.offsetAt(use.exitBoundarySequenceNumber);
-				while (use.firstUnreleasedSection < use.block.sections().size()) {
-					if (tail < use.block.sections().get(use.firstUnreleasedSection).endDistance() + offset) return;
-					use.firstUnreleasedSection++;
-				}
+				if (!use.releaseThrough(committedTailPosition, routes.offsetAt(use.exitBoundarySequenceNumber))) return;
 				releaseFirstUse();
 			}
 		}
 
 		private void releaseFirstUse() {
-			final RouteLockUse use = activeUses.removeFirst();
+			activeRouteLocks.release(activeUses.removeFirst());
+		}
+	}
+
+	// Consult the committed order during validation. Only a successful batch changes these queues.
+	static final class ActiveRouteLocks {
+		private final Map<EndpointPair, List<RouteLockUse>> movingBlockSequences = new HashMap<>();
+
+		boolean contains(EndpointPair pair) {
+			return movingBlockSequences.containsKey(pair);
+		}
+
+		private List<RouteLockUse> sequenceFor(RouteLockUse use) {
 			final EndpointPair pair = use.block.ordinaryPair();
-			if (pair != null) activePairs.remove(pair);
+			return pair == null ? List.of() : movingBlockSequences.getOrDefault(pair, List.of());
+		}
+
+		private boolean canAppend(@Nullable RouteLockUse previous, RouteLockUse candidate, List<RouteLockUse> target) {
+			if (!target.isEmpty()) {
+				final RouteBlock existing = target.getLast().block;
+				if (!candidate.block.allowsFollowing() || !existing.allowsFollowing() || !candidate.block.sameRails(existing)) return false;
+				for (final RouteLockUse ahead : target) if (ahead.owner == candidate.owner) return false;
+			}
+
+			final List<RouteLockUse> approach = previous == null ? List.of() : sequenceFor(previous);
+			// A use staged in this same batch would join at the end of its approach.
+			final int position = approach.isEmpty() ? 0 : approach.indexOf(previous);
+			final int aheadCount = position < 0 ? approach.size() : position;
+			if (aheadCount == 0) return target.isEmpty() || target.getLast().tailClearsEntranceGap();
+
+			// While those trains still cover AB, nobody from another approach can join behind them on BC.
+			// Example: AB = [2, 3], BC = [1, 2]. Train 3 can follow train 2 across B.
+			final int offset = target.size() - aheadCount;
+			if (offset < 0) return false;
+			for (int i = 0; i < aheadCount; i++) {
+				if (!target.get(offset + i).directlyFollows(approach.get(i))) return false;
+			}
+			return true;
+		}
+
+		void register(RouteLockUse use) {
+			final EndpointPair pair = use.block.ordinaryPair();
+			if (pair != null) movingBlockSequences.computeIfAbsent(pair, ignored -> new ObjectArrayList<>(1)).add(use);
+			for (final ConflictResource resource : use.block.lastSectionByResource().keySet()) resource.lastUse = use;
+		}
+
+		void release(RouteLockUse use) {
+			RouteLockUse remaining = null;
+			final EndpointPair pair = use.block.ordinaryPair();
+			if (pair != null) {
+				final List<RouteLockUse> sequence = movingBlockSequences.get(pair);
+				final boolean wasLast = sequence.getLast() == use;
+				if (!sequence.remove(use)) throw new IllegalStateException("Route use was not registered");
+				if (!wasLast) return;
+				if (sequence.isEmpty()) movingBlockSequences.remove(pair);
+				else remaining = sequence.getLast();
+			}
+			// On an identical ordered path the last train needs the longest suffix.
+			// Never overwrite a later acquisition of an already released prefix.
 			for (final ConflictResource resource : use.block.lastSectionByResource().keySet()) {
-				if (resource.lastUse == use) resource.lastUse = null;
+				if (resource.lastUse == use) resource.lastUse = remaining;
 			}
 		}
 	}
