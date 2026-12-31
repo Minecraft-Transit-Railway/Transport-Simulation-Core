@@ -59,13 +59,23 @@ public abstract class VehicleCommon extends VehicleCommonSchema implements Utili
 			resetInDepot();
 		} else if (speed <= 0) {
 			speed = 0;
+		} else if (transportMode == TransportMode.TRAIN && vehicleExtraData.getRepeatIndex2() > 0) {
+			// A snapshot contains a linear slice. Only the next server update supplies the new lap.
+			if (railProgress < vehicleExtraData.getTotalDistance()) {
+				integrateMotion(millisElapsed);
+				railProgress = Math.min(railProgress, vehicleExtraData.getTotalDistance());
+			}
 		} else {
 			advanceMotion(millisElapsed);
 		}
 	}
 
 	protected final boolean hasReachedDepot() {
-		return vehicleExtraData.getRepeatIndex2() == 0 && railProgress >= vehicleExtraData.getTotalDistance() - (vehicleExtraData.getRailLength() - vehicleExtraData.getTotalVehicleLength()) / 2;
+		return vehicleExtraData.getRepeatIndex2() == 0 && railProgress >= depotStoppingPoint();
+	}
+
+	protected final double depotStoppingPoint() {
+		return vehicleExtraData.getTotalDistance() - (vehicleExtraData.getRailLength() - vehicleExtraData.getTotalVehicleLength()) / 2;
 	}
 
 	protected final void resetInDepot() {
@@ -81,6 +91,14 @@ public abstract class VehicleCommon extends VehicleCommonSchema implements Utili
 	 * @return true when this step reached the stopping point, before any route wrap
 	 */
 	protected final boolean advanceMotion(long millisElapsed) {
+		if (integrateMotion(millisElapsed)) return true;
+		if (vehicleExtraData.getRepeatIndex2() > 0 && railProgress >= vehicleExtraData.getTotalDistance()) {
+			railProgress = vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance() + railProgress - vehicleExtraData.getTotalDistance();
+		}
+		return false;
+	}
+
+	private boolean integrateMotion(long millisElapsed) {
 		final double stoppingPoint = vehicleExtraData.getStoppingPoint();
 		final double speedTarget = vehicleExtraData.getSpeedTarget();
 		final int powerLevel = vehicleExtraData.getPowerLevel();
@@ -106,8 +124,6 @@ public abstract class VehicleCommon extends VehicleCommonSchema implements Utili
 			speed = 0;
 			vehicleExtraData.setSpeedTarget(0);
 			return true;
-		} else if (vehicleExtraData.getRepeatIndex2() > 0 && railProgress >= vehicleExtraData.getTotalDistance()) {
-			railProgress = vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance() + railProgress - vehicleExtraData.getTotalDistance();
 		}
 		return false;
 	}

@@ -101,7 +101,7 @@ public class Client extends ClientSchema {
 	public void update(Vehicle vehicle, boolean needsUpdate, int pathUpdateIndex) {
 		final long vehicleId = vehicle.getId();
 		if (needsUpdate || !existingVehicleIds.contains(vehicleId)) {
-			vehicleUpdates.put(vehicleId, new VehicleUpdate(new VehicleCommonSchema.Fields(vehicle), vehicle.getVehicleExtraData().copy(pathUpdateIndex)));
+			vehicleUpdates.put(vehicleId, new VehicleUpdate(new VehicleCommonSchema.Fields(vehicle), vehicle.copyForClient(pathUpdateIndex)));
 			keepVehicleIds.remove(vehicleId);
 		} else if (!vehicleUpdates.containsKey(vehicleId)) {
 			keepVehicleIds.add(vehicleId);

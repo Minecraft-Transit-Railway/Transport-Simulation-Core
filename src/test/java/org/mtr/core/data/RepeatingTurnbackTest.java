@@ -18,14 +18,15 @@ final class RepeatingTurnbackTest {
 	@TempDir Path directory;
 	private int trial;
 
-	private final class Shuttle {
-		final Simulator simulator = new Simulator("line", new String[]{"line"}, directory.resolve("shuttle" + trial++), false);
+	static final class Shuttle {
+		final Simulator simulator;
 		final Siding siding;
-		final Vehicle train;
+		Vehicle train;
 		final int nearExit;
 		final VehiclePathLayout layout;
 
-		Shuttle(boolean turnAtSeam, int nearLength, boolean colorPlatform) throws Exception {
+		Shuttle(Path world, boolean turnAtSeam, int nearLength, boolean colorPlatform) {
+			simulator = new Simulator("line", new String[]{"line"}, world, false);
 			nearExit = 180 + nearLength;
 			place(simulator, savedRail(0, 80, true));
 			placeOrdinaryRail(simulator, 80, 180);
@@ -77,15 +78,14 @@ final class RepeatingTurnbackTest {
 			assertEquals(turnAtSeam, layout.path().get(last).isOppositeRail(layout.path().get(layout.repeatStartIndex())));
 			((Data) simulator).setCurrentMillis(1000);
 			siding.startGeneratingDepartures();
-			assertTrue(siding.addDeparture(1050));
+		}
+
+		void spawn() {
 			siding.simulateVehicles(50, null);
 			final ObjectArrayList<Vehicle> vehicles = new ObjectArrayList<>();
 			siding.iterateVehicles(vehicles::add);
 			train = vehicles.getFirst();
 			train.simulate(50, trainPositionFrames(simulator), null);
-			tick();
-			assertTrue(train.getIsOnRoute());
-			assertNotNull(authority());
 		}
 
 		void tick() throws Exception { tickSimulator(simulator, 50); }
@@ -94,12 +94,22 @@ final class RepeatingTurnbackTest {
 		Rail rail(int start, int end) { return Data.tryGet(simulator.positionsToRail, node(start, 0), node(end, 0)); }
 	}
 
+	private Shuttle scheduledShuttle(boolean atSeam, int length, boolean colorPlatform) throws Exception {
+		final var line = new Shuttle(directory.resolve("shuttle" + trial++), atSeam, length, colorPlatform);
+		assertTrue(line.siding.addDeparture(1050));
+		line.spawn();
+		line.tick();
+		assertTrue(line.train.getIsOnRoute());
+		assertNotNull(line.authority());
+		return line;
+	}
+
 	private void runShuttle(boolean atSeam, int length) throws Exception {
 		for (int millis : new int[]{50, 1000}) runShuttle(atSeam, length, millis);
 	}
 
 	private void runShuttle(boolean atSeam, int length, int millis) throws Exception {
-		final var line = new Shuttle(atSeam, length, false);
+		final var line = scheduledShuttle(atSeam, length, false);
 		int turns = 0;
 		int maxActive = 0;
 		int step = 0;
@@ -142,7 +152,7 @@ final class RepeatingTurnbackTest {
 	@Test void theRepositionedBodyStraddlesTheSeam() throws Exception { runShuttle(false, 30); }
 
 	@Test void aColoredSeamRetainsItsArrivalAndRetriesTheWholeReturn() throws Exception {
-		final var line = new Shuttle(true, 60, true);
+		final var line = scheduledShuttle(true, 60, true);
 		for (int i = 0; i < 3000 && line.head() != line.layout.totalDistance(); i++) line.tick();
 		assertEquals(line.layout.totalDistance(), line.head());
 		assertEquals(0, line.train.completedLaps());

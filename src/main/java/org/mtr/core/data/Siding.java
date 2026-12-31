@@ -999,30 +999,34 @@ public final class Siding extends SidingSchema implements Utilities {
 	 * @return the new slower speed or -1 if no change
 	 */
 	public static double getUpcomingSlowerSpeed(ObjectList<PathData> path, int currentIndex, double railProgress, double currentSpeed, double deceleration) {
+		return getUpcomingSlowerSpeed(path, currentIndex, railProgress, currentSpeed, deceleration, null);
+	}
+
+	// Timetable generation passes a finite list. A running train can see real rails beyond the end marker.
+	static double getUpcomingSlowerSpeed(ObjectList<PathData> path, int currentIndex, double railProgress, double currentSpeed, double deceleration,
+	                                    @Nullable VehiclePathLayout loop) {
 		final double stoppingDistance = 0.5 * currentSpeed * currentSpeed / deceleration;
-		int index = currentIndex + 1;
+		final int limit = loop == null ? path.size() : loop.endOfSinglePass(currentIndex);
 		double railSpeed = -1;
 		double bestDistance = 0;
 
-		while (true) {
+		for (int i = currentIndex + 1; i < limit; i++) {
+			// Keep the distance to the next lap's first rail measured from this lap's head.
+			final int index = loop == null ? i : loop.pathIndex(i);
 			final PathData pathData = Utilities.getElement(path, index);
-			if (pathData == null) {
-				return -1;
-			}
-
+			if (pathData == null) return -1;
+			final double offset = loop != null && i >= loop.repeatEndIndex() ? loop.repeatLength() : 0;
 			final double newRailSpeed = pathData.getSpeedLimitMetersPerMillisecond();
-			final double distance = pathData.getStartDistance() - railProgress;
+			final double distance = pathData.getStartDistance() + offset - railProgress;
 			if (newRailSpeed < currentSpeed && distance >= bestDistance && distance <= 0.5 * (currentSpeed * currentSpeed - newRailSpeed * newRailSpeed) / deceleration) {
 				railSpeed = newRailSpeed;
 				bestDistance = distance;
 			}
 
-			if (pathData.getEndDistance() >= railProgress + stoppingDistance) {
-				return railSpeed;
-			}
-
-			index++;
+			if (pathData.getEndDistance() + offset >= railProgress + stoppingDistance) return railSpeed;
 		}
+		// Preserve the finite path's end-of-journey rule. A very short loop may fit inside the braking distance.
+		return loop == null ? -1 : railSpeed;
 	}
 
 	private record RoutePlatformInfo(Route route, int routeIndex, long platformId, String customDestination) {

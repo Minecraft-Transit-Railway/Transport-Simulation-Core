@@ -39,6 +39,9 @@ public class Vehicle extends VehicleSchema {
 	private long lastMovementMillis;
 
 	private final Simulator simulator;
+	// Keep the vehicle's own full path even if its siding publishes a new timetable.
+	final VehiclePathLayout pathLayout = new VehiclePathLayout(vehicleExtraData.immutablePath,
+			vehicleExtraData.getRepeatIndex1(), vehicleExtraData.getRepeatIndex2(), vehicleExtraData.getTotalDistance());
 	@Nullable
 	private final Siding siding;
 
@@ -85,11 +88,12 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	public void initVehiclePositions(Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions) {
-		writeVehiclePositions(Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress), vehiclePositions);
+		writeVehiclePositions(Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress), vehiclePositions);
 	}
 
 	public void simulate(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, @Nullable Long2ObjectOpenHashMap<LongObjectImmutablePair<Vehicle>> vehicleTimesAlongRoute) {
 		final MovementAuthority authority;
+		final long previousLap = completedLaps;
 		final double previousHead = railProgress;
 		final int currentIndex;
 		final BooleanBooleanImmutablePair containsDriverAndDoorOverride = vehicleExtraData.containsDriverAndDoorOverride();
@@ -108,7 +112,7 @@ public class Vehicle extends VehicleSchema {
 			authority = simulator.trainSignaling.authorityFor(this);
 		} else {
 			authority = simulator.trainSignaling.authorityFor(this);
-			currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress);
+			currentIndex = Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress);
 			if (speed <= 0) {
 				// If the vehicle is stopped (at a platform or waiting for a signal)
 				speed = 0;
@@ -126,9 +130,9 @@ public class Vehicle extends VehicleSchema {
 			if (authority == null && getIsOnRoute() && !transportMode.continuousMovement) {
 				simulator.trainSignaling.protectSimpleTrain(this, previousHead, railProgress, safeStoppingDistance());
 			}
-			final int headIndex = authority != null || vehicleExtraData.getRepeatIndex2() > 0 ?
-					Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress) : currentIndex;
-			writeVehiclePositions(headIndex, vehiclePositions.get(1));
+			final int headIndex = authority != null || pathLayout.repeatEndIndex() > 0 ?
+					Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress) : currentIndex;
+			writeVehiclePositions(headIndex, vehiclePositions.get(1), completedLaps > previousLap);
 		}
 
 		if (vehicleTimesAlongRoute != null) {
@@ -172,9 +176,9 @@ public class Vehicle extends VehicleSchema {
 				railProgress += vehicleExtraData.getTotalVehicleLength();
 				reversed = !reversed;
 			}
-			if (vehicleExtraData.getRepeatIndex2() > 0 && railProgress + SidingCommon.ACCELERATION_DEFAULT >= vehicleExtraData.getTotalDistance()) {
-				final double offset = railProgress - vehicleExtraData.getTotalDistance();
-				railProgress = vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance() + offset;
+			if (pathLayout.repeatEndIndex() > 0 && railProgress + SidingCommon.ACCELERATION_DEFAULT >= pathLayout.totalDistance()) {
+				final double offset = railProgress - pathLayout.totalDistance();
+				railProgress = pathLayout.repeatStartDistance() + offset;
 				beginNextLap(authority);
 			}
 			railProgress += SidingCommon.ACCELERATION_DEFAULT;
@@ -189,8 +193,8 @@ public class Vehicle extends VehicleSchema {
 
 			// Calculate deviation speed adjustment
 			updateDeviation();
-			if (deviation > 0 && nextStoppingIndexAto < vehicleExtraData.immutablePath.size() - 1 && siding != null && siding.getDelayedVehicleSpeedIncreasePercentage() > 0) {
-				final double endRailProgress = vehicleExtraData.immutablePath.get((int) nextStoppingIndexAto).getEndDistance();
+			if (deviation > 0 && nextStoppingIndexAto < pathLayout.path().size() - 1 && siding != null && siding.getDelayedVehicleSpeedIncreasePercentage() > 0) {
+				final double endRailProgress = pathLayout.path().get((int) nextStoppingIndexAto).getEndDistance();
 				final double distance = endRailProgress - railProgress;
 				final double scheduledDuration = getTimeAlongRoute(endRailProgress) - getTimeAlongRoute(railProgress);
 				final double expectedDuration = Math.max(1, scheduledDuration - deviation);
@@ -213,7 +217,7 @@ public class Vehicle extends VehicleSchema {
 	public boolean tryStartUp(long newDepartureIndex, long newSidingDepartureTime, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
 		if (!tryDepartSiding(newDepartureIndex, newSidingDepartureTime, vehiclePositions)) return false;
 		if (vehiclePositions != null && vehiclePositions.size() > 1) {
-			writeVehiclePositions(Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress), vehiclePositions.get(1));
+			writeVehiclePositions(Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress), vehiclePositions.get(1));
 		}
 		return true;
 	}
@@ -259,12 +263,12 @@ public class Vehicle extends VehicleSchema {
 			return true;
 		}
 
-		if (vehiclePositions == null || vehiclePositions.size() < 2 || vehicleExtraData.immutablePath.isEmpty()) {
+		if (vehiclePositions == null || vehiclePositions.size() < 2 || pathLayout.path().isEmpty()) {
 			return false;
 		}
 
 		final double deploymentProgress = vehicleExtraData.getDefaultPosition() + SidingCommon.ACCELERATION_DEFAULT;
-		final int currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, deploymentProgress);
+		final int currentIndex = Utilities.getIndexFromConditionalList(pathLayout.path(), deploymentProgress);
 		final double deploymentClearance = vehicleExtraData.getTotalVehicleLength() + transportMode.stoppingSpace;
 		// Probe without reserving signals. A failed deployment attempt must not leave stale reservations
 		// behind; reservations are written when the vehicle actually starts and moves.
@@ -317,6 +321,18 @@ public class Vehicle extends VehicleSchema {
 		return sidingDepartureTime;
 	}
 
+	VehicleExtraData copyForClient(int pathUpdateIndex) {
+		// The public factory can also produce a parked train with a single fallback rail and no end marker.
+		if (transportMode != TransportMode.TRAIN || pathLayout.repeatEndIndex() == 0 || pathLayout.repeatEndIndex() >= pathLayout.path().size()) {
+			return vehicleExtraData.copy(pathUpdateIndex);
+		}
+
+		// On the first approach the tail runs along the feeder. Later it comes from the previous lap.
+		final double restart = pathLayout.repeatStartDistance();
+		final boolean tailOnPreviousLap = completedLaps > 0 && railProgress - vehicleExtraData.getTotalVehicleLength() <= restart;
+		return vehicleExtraData.copyRepeatingTrainPath(pathUpdateIndex, tailOnPreviousLap);
+	}
+
 	long completedLaps() {
 		return completedLaps;
 	}
@@ -352,7 +368,7 @@ public class Vehicle extends VehicleSchema {
 
 	private void simulateStopped(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions,
 	                             int currentIndex, @Nullable MovementAuthority authority, boolean holdDoors) {
-		final PathData pathData = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex);
+		final PathData pathData = Utilities.getElement(pathLayout.path(), currentIndex);
 		if (pathData == null) {
 			return;
 		}
@@ -366,12 +382,13 @@ public class Vehicle extends VehicleSchema {
 			if (vehicleExtraData.getPowerLevel() <= 0) return;
 		}
 		final boolean atBoundary = railProgress == pathData.getStartDistance();
-		final PathData incoming = atBoundary ? Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1) : null;
+		final PathData incoming = atBoundary ? Utilities.getElement(pathLayout.path(), currentIndex - 1) : null;
 		final long totalDwellMillis = incoming == null ? 0 : incoming.getDwellTime();
 		// A driver can open the doors anywhere. While open, doorCooldown is renewed every step.
 		// Check authority before commanding closure, then recheck once closing is complete.
 		final boolean canRequestMovement = !holdDoors && (doorCooldown == 0 || vehicleExtraData.getDoorMultiplier() > 0);
-		if (authority != null && (totalDwellMillis == 0 || currentIndex - 1 != nextStoppingIndexAto)) {
+		final boolean atScheduledStop = totalDwellMillis != 0 && currentIndex - 1 == nextStoppingIndexAto;
+		if (authority != null && !atScheduledStop) {
 			if (canRequestMovement && vehiclePositions != null) {
 				final double firstHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
 				if (authorizedHeadPosition(authority, currentIndex, vehiclePositions, firstHead) >= firstHead) startUp(departureIndex, sidingDepartureTime);
@@ -386,9 +403,8 @@ public class Vehicle extends VehicleSchema {
 		}
 
 		// The end marker describes the stop, but the clearance check starts on the next real rail.
-		final int outgoingIndex = vehicleExtraData.getRepeatIndex2() > 0 && currentIndex == vehicleExtraData.getRepeatIndex2() ?
-				vehicleExtraData.getRepeatIndex1() : currentIndex;
-		final PathData outgoing = vehicleExtraData.immutablePath.get(outgoingIndex);
+		final int outgoingIndex = pathLayout.pathIndex(currentIndex);
+		final PathData outgoing = pathLayout.path().get(outgoingIndex);
 		final boolean turnback = incoming != null && incoming.isOppositeRail(outgoing);
 		final long doorCloseTime = Math.max(totalDwellMillis / 2, totalDwellMillis - DOOR_MOVE_TIME - DOOR_DELAY);
 
@@ -397,7 +413,12 @@ public class Vehicle extends VehicleSchema {
 			lastMovementMillis = simulator.getCurrentMillis();
 		} else if (manual || elapsedDwellTime >= doorCloseTime) {
 			if (authority != null) {
-				if (canRequestMovement && vehiclePositions != null) tryScheduledDeparture(authority, currentIndex, turnback, vehiclePositions);
+				if (canRequestMovement && vehiclePositions != null && tryAuthorizeDeparture(authority, currentIndex, turnback, vehiclePositions)) {
+					// ATO may take over while a driver's authorized departure is closing the doors.
+					// Keep the dwell in its closing phase until startUp actually moves the train.
+					if (manual) elapsedDwellTime = doorCloseTime;
+					startUp(departureIndex, sidingDepartureTime, turnback);
+				}
 			} else {
 				final double departureHead = outgoing.getStartDistance() + (turnback ? vehicleExtraData.getTotalVehicleLength() : 0);
 				if (railBlockedDistance(outgoingIndex, departureHead, 0, vehiclePositions, SimpleSignalCheck.PRE_RESERVE) < 0) {
@@ -427,19 +448,12 @@ public class Vehicle extends VehicleSchema {
 		elapsedDwellTime = Math.min(elapsedDwellTime + millisElapsed + deviationAdjustment, totalDwellMillis);
 	}
 
-	private double repeatLength() {
-		return vehicleExtraData.getTotalDistance() - vehicleExtraData.immutablePath.get(vehicleExtraData.getRepeatIndex1()).getStartDistance();
-	}
-
 	private double nextAutomaticStop(int fromIndex) {
-		final var path = vehicleExtraData.immutablePath;
-		final int end = vehicleExtraData.getRepeatIndex2();
-		if (end > 0) {
-			final int start = vehicleExtraData.getRepeatIndex1();
-			final double lap = repeatLength();
-			for (int index = fromIndex; index < end + end - start; index++) {
-				final PathData section = path.get(index < end ? index : index - end + start);
-				if (section.getDwellTime() > 0) return section.getEndDistance() + (index < end ? 0 : lap);
+		final var path = pathLayout.path();
+		if (pathLayout.repeatEndIndex() > 0) {
+			final int limit = pathLayout.endOfSinglePass(fromIndex);
+			for (int index = fromIndex; index < limit; index++) {
+				if (path.get(pathLayout.pathIndex(index)).getDwellTime() > 0) return pathLayout.railEndDistance(index, 0);
 			}
 			return Double.POSITIVE_INFINITY;
 		}
@@ -447,47 +461,53 @@ public class Vehicle extends VehicleSchema {
 			final PathData section = path.get(index);
 			if (section.getDwellTime() > 0 || section.isOppositeRail(path.get(index + 1))) return section.getEndDistance();
 		}
-		return vehicleExtraData.getTotalDistance() - (vehicleExtraData.getRailLength() - vehicleExtraData.getTotalVehicleLength()) / 2;
+		return depotStoppingPoint();
 	}
 
-	private void tryScheduledDeparture(MovementAuthority authority, int currentIndex, boolean turnback, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
+	private boolean tryAuthorizeDeparture(MovementAuthority authority, int currentIndex, boolean turnback, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
 		final double required = turnback ? authority.requiredTurnbackPosition(currentIndex) : authority.requiredDeparturePosition(railProgress);
 		final double followingLimit = followingLimit(currentIndex, required, positions);
 		final double nextStop = nextAutomaticStop(currentIndex);
-		final boolean authorized = turnback ? authority.tryTurnback(currentIndex, nextStop, followingLimit) :
+		return turnback ? authority.tryTurnback(currentIndex, nextStop, followingLimit) :
 				authority.tryDeparture(railProgress, nextStop, followingLimit);
-		if (authorized) startUp(departureIndex, sidingDepartureTime, turnback);
 	}
 
 	private double authorizedHeadPosition(MovementAuthority authority, int currentIndex, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions, double lookAhead) {
-		final int end = vehicleExtraData.getRepeatIndex2();
-		final double stop = end > 0 && nextStoppingIndexAto >= end ? nextAutomaticStop(currentIndex) : getPathStoppingPoint();
+		final double plannedStop = nextPlannedStop();
+		final double stop = Double.isInfinite(plannedStop) && !isCurrentlyManual() ? nextAutomaticStop(currentIndex) : plannedStop;
 		authority.requestApproach(lookAhead, stop);
 		final double routeLimit = Math.min(stop, authority.waitingPosition());
 		return Math.min(routeLimit, followingLimit(currentIndex, routeLimit, positions));
+	}
+
+	// Both occupancy frames, measured from the query start on this rail in the direction of travel. Infinity if clear.
+	private double distanceToNearestOtherTrainOnRail(PathData section, double from, double to, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
+		final DoubleDoubleImmutablePair bounds = getBlockedBounds(section, from, to);
+		double closest = Double.POSITIVE_INFINITY;
+		for (final var frame : positions) {
+			final VehiclePosition occupancy = Data.tryGet(frame, section.getOrderedPosition1(), section.getOrderedPosition2());
+			if (occupancy == null) continue;
+			final double overlap = occupancy.getClosestOverlap(bounds.leftDouble(), bounds.rightDouble(), section.reversePositions, id);
+			if (overlap >= 0) closest = Math.min(closest, overlap);
+		}
+		return closest;
 	}
 
 	// Include the gap beyond the requested head limit, even if it crosses a signal or short rail.
 	private double followingLimit(int currentIndex, double headLimit, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
 		final double gap = transportMode.stoppingSpace;
 		double limit = Double.POSITIVE_INFINITY;
-		final int size = vehicleExtraData.getRepeatIndex2() > 0 ? vehicleExtraData.getRepeatIndex2() : vehicleExtraData.immutablePath.size();
-		final int restart = vehicleExtraData.getRepeatIndex1();
-		final boolean repeat = vehicleExtraData.getRepeatIndex2() > 0 && simulator.trainSignaling.authorityFor(this) != null;
-		final double length = repeat ? repeatLength() : 0;
-		for (int i = currentIndex; i < (repeat ? size + size - restart : size); i++) {
+		final int size = pathLayout.physicalRailCount();
+		final boolean repeat = pathLayout.repeatEndIndex() > 0 && simulator.trainSignaling.authorityFor(this) != null;
+		final double length = repeat ? pathLayout.repeatLength() : 0;
+		for (int i = currentIndex; i < (repeat ? size + pathLayout.railsPerLap() : size); i++) {
 			final double offset = i >= size ? length : 0;
-			final PathData section = vehicleExtraData.immutablePath.get(i < size ? i : i - size + restart);
+			final PathData section = pathLayout.path().get(pathLayout.pathIndex(i));
 			final double start = Math.max(railProgress, section.getStartDistance() + offset);
 			final double end = Math.min(headLimit, limit) + gap;
 			if (start >= end) break;
-			final DoubleDoubleImmutablePair bounds = getBlockedBounds(section, start - offset, end - offset);
-			for (final var frame : positions) {
-				final VehiclePosition other = Data.tryGet(frame, section.getOrderedPosition1(), section.getOrderedPosition2());
-				if (other == null) continue;
-				final double overlap = other.getClosestOverlap(bounds.leftDouble(), bounds.rightDouble(), section.reversePositions, id);
-				if (overlap >= 0) limit = Math.min(limit, Math.max(railProgress, start + overlap - gap));
-			}
+			final double overlap = distanceToNearestOtherTrainOnRail(section, start - offset, end - offset, positions);
+			limit = Math.min(limit, Math.max(railProgress, start + overlap - gap));
 		}
 		return limit;
 	}
@@ -497,13 +517,13 @@ public class Vehicle extends VehicleSchema {
 	                                   int currentIndex, double plannedStop, double brakingDistance, long millisElapsed) {
 		// advanceMotion uses the updated speed for the entire step.
 		final double targetBound = isCurrentlyManual() ? vehicleExtraData.getMaxManualSpeed() :
-				vehicleExtraData.immutablePath.get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
+				pathLayout.path().get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
 		final double stepBound = Math.max(Math.max(speed, SidingCommon.ACCELERATION_DEFAULT), targetBound) * millisElapsed;
 		final double gap = transportMode.stoppingSpace;
 		final double searchEnd = Math.min(plannedStop, railProgress + Math.max(brakingDistance, stepBound)) + gap;
-		final int size = vehicleExtraData.getRepeatIndex2() > 0 ? vehicleExtraData.getRepeatIndex2() : vehicleExtraData.immutablePath.size();
+		final int size = pathLayout.physicalRailCount();
 		for (int i = currentIndex; i < size; i++) {
-			final PathData section = vehicleExtraData.immutablePath.get(i);
+			final PathData section = pathLayout.path().get(i);
 			final double start = Math.max(railProgress, section.getStartDistance());
 			if (start >= searchEnd) break;
 			if (section.getRail().isPathProtected()) {
@@ -531,7 +551,7 @@ public class Vehicle extends VehicleSchema {
 		// Set the stopping point
 		if (transportMode.continuousMovement) {
 			stoppingPoint = Double.MAX_VALUE;
-			if (vehicleExtraData.immutablePath.get(currentIndex).getDwellTime() > 0) {
+			if (pathLayout.path().get(currentIndex).getDwellTime() > 0) {
 				vehicleExtraData.openDoors();
 			} else {
 				vehicleExtraData.closeDoors();
@@ -542,21 +562,7 @@ public class Vehicle extends VehicleSchema {
 					0.5 * vehicleExtraData.getAcceleration() * ROUTE_LOOKAHEAD_MILLIS * ROUTE_LOOKAHEAD_MILLIS;
 			stoppingPoint = vehiclePositions == null ? railProgress : authorizedHeadPosition(authority, currentIndex, vehiclePositions, lookAhead);
 		} else {
-			final double plannedStop = getPathStoppingPoint();
-			final double pathStoppingPoint = vehiclePositions != null && simulator.trainSignaling.hasActiveRuns() ?
-					limitByActiveRoutes(vehiclePositions, currentIndex, plannedStop, safeStoppingDistance, millisElapsed) : plannedStop;
-			if (stoppingCooldown > 0) {
-				stoppingPoint = Math.min(vehicleExtraData.getStoppingPoint(), pathStoppingPoint);
-			} else {
-				final double railBlockedDistance = railBlockedDistance(currentIndex, railProgress, safeStoppingDistance, vehiclePositions, SimpleSignalCheck.PRE_RESERVE);
-				if (railBlockedDistance < 0) {
-					stoppingPoint = pathStoppingPoint;
-				} else {
-					// Set the stopping point to the blocked position
-					stoppingPoint = Math.min(railBlockedDistance + railProgress, pathStoppingPoint);
-					stoppingCooldown = 1000;
-				}
-			}
+			stoppingPoint = updateSimpleSignalStoppingPoint(currentIndex, safeStoppingDistance, millisElapsed, vehiclePositions);
 		}
 
 		// Set the power level and speed target
@@ -576,12 +582,13 @@ public class Vehicle extends VehicleSchema {
 					speedTarget = powerLevel > 0 ? vehicleExtraData.getMaxManualSpeed() : (powerLevel < 0 ? 0 : speed);
 				}
 			} else {
-				final double upcomingSlowerSpeed = Siding.getUpcomingSlowerSpeed(vehicleExtraData.immutablePath, currentIndex, railProgress, speed, vehicleExtraData.getDeceleration());
+				final double upcomingSlowerSpeed = Siding.getUpcomingSlowerSpeed(pathLayout.path(), currentIndex, railProgress, speed,
+						vehicleExtraData.getDeceleration(), transportMode == TransportMode.TRAIN && pathLayout.repeatEndIndex() > 0 ? pathLayout : null);
 				if (upcomingSlowerSpeed >= 0 && upcomingSlowerSpeed < speed) {
 					speedTarget = upcomingSlowerSpeed * deviationSpeedAdjustment;
 					powerLevel = -POWER_LEVEL_RATIO;
 				} else {
-					speedTarget = vehicleExtraData.immutablePath.get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
+					speedTarget = pathLayout.path().get(currentIndex).getSpeedLimitMetersPerMillisecond() * deviationSpeedAdjustment;
 					powerLevel = Double.compare(speedTarget, speed) * POWER_LEVEL_RATIO;
 				}
 			}
@@ -599,11 +606,11 @@ public class Vehicle extends VehicleSchema {
 			vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
 		}
 		// A stop exactly on the seam belongs to the old lap until startUp.
-		if (vehicleExtraData.getRepeatIndex2() > 0 && previousHead < vehicleExtraData.getTotalDistance() &&
-				(railProgress < previousHead || railProgress > vehicleExtraData.getTotalDistance()) && getIsOnRoute()) {
+		if (pathLayout.repeatEndIndex() > 0 && previousHead < pathLayout.totalDistance() &&
+				(railProgress < previousHead || railProgress > pathLayout.totalDistance()) && getIsOnRoute()) {
 			// advanceMotion wraps in motion but can also stop just beyond the seam.
-			final double lap = repeatLength();
-			if (railProgress > vehicleExtraData.getTotalDistance()) railProgress -= lap;
+			final double lap = pathLayout.repeatLength();
+			if (railProgress > pathLayout.totalDistance()) railProgress -= lap;
 			beginNextLap(authority);
 			if (authority != null) {
 				final double target = vehicleExtraData.getStoppingPoint() - lap;
@@ -613,30 +620,31 @@ public class Vehicle extends VehicleSchema {
 		}
 	}
 
-	/**
-	 * Gets the stopping point of the path (a platform, a turnback, or the end of the route).
-	 *
-	 * @return the position (not the index) of the stop
-	 */
-	private double getPathStoppingPoint() {
-		final double stoppingPointByStoppingIndex;
-		final PathData pathDataAto = Utilities.getElement(vehicleExtraData.immutablePath, (int) nextStoppingIndexAto);
-		final boolean pastAtoStoppingPoint = pathDataAto != null && railProgress > pathDataAto.getEndDistance();
-		final int nextStoppingIndex = (int) (isCurrentlyManual() || pastAtoStoppingPoint ? nextStoppingIndexManual : nextStoppingIndexAto);
+	private double updateSimpleSignalStoppingPoint(int currentIndex, double brakingDistance, long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
+		// Simple trains stop at the seam and check the next lap's first rail before restarting.
+		final double nextStop = nextPlannedStop();
+		final double plannedStop = Double.isInfinite(nextStop) ? pathLayout.totalDistance() : nextStop;
+		// Cached simple signals never override a newly active PBS route.
+		final double limit = positions != null && simulator.trainSignaling.hasActiveRuns() ?
+				limitByActiveRoutes(positions, currentIndex, plannedStop, brakingDistance, millisElapsed) : plannedStop;
+		if (stoppingCooldown > 0) return Math.min(vehicleExtraData.getStoppingPoint(), limit);
 
-		if (nextStoppingIndex >= vehicleExtraData.immutablePath.size() - 1) {
-			// Set the stopping point to the end of the whole journey
-			stoppingPointByStoppingIndex = vehicleExtraData.getTotalDistance() - (vehicleExtraData.getRepeatIndex2() > 0 ? 0 : (vehicleExtraData.getRailLength() - vehicleExtraData.getTotalVehicleLength()) / 2);
-		} else {
-			// Set the stopping point to the next expected platform or turnback
-			stoppingPointByStoppingIndex = vehicleExtraData.immutablePath.get(nextStoppingIndex).getEndDistance();
+		final double blockedDistance = railBlockedDistance(currentIndex, railProgress, brakingDistance, positions, SimpleSignalCheck.PRE_RESERVE);
+		if (blockedDistance < 0) return limit;
+		stoppingCooldown = 1000;
+		return Math.min(railProgress + blockedDistance, limit);
+	}
+
+	// A repeating path may have no remaining stop on this lap. Each signaling system handles that case.
+	private double nextPlannedStop() {
+		final PathData pathDataAto = Utilities.getElement(pathLayout.path(), (int) nextStoppingIndexAto);
+		if (pathDataAto != null && railProgress > pathDataAto.getEndDistance()) setNextStoppingIndex();
+		final boolean manual = isCurrentlyManual();
+		final int nextStop = (int) (manual ? nextStoppingIndexManual : nextStoppingIndexAto);
+		if (nextStop < pathLayout.path().size() - 1) {
+			return pathLayout.path().get(nextStop).getEndDistance();
 		}
-
-		if (pastAtoStoppingPoint) {
-			setNextStoppingIndex();
-		}
-
-		return stoppingPointByStoppingIndex;
+		return pathLayout.repeatEndIndex() == 0 ? depotStoppingPoint() : Double.POSITIVE_INFINITY;
 	}
 
 	private boolean isCurrentlyManual() {
@@ -644,16 +652,17 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	private void setNextStoppingIndex() {
-		nextStoppingIndexAto = vehicleExtraData.immutablePath.size() - 1;
+		nextStoppingIndexAto = pathLayout.path().size() - 1;
 		nextStoppingIndexManual = nextStoppingIndexAto;
-		vehicleExtraData.setStoppingPoint(vehicleExtraData.getTotalDistance());
-		for (int i = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress); i < vehicleExtraData.immutablePath.size(); i++) {
-			final PathData pathData = vehicleExtraData.immutablePath.get(i);
+		vehicleExtraData.setStoppingPoint(pathLayout.totalDistance());
+		for (int i = Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress); i < pathLayout.path().size(); i++) {
+			final PathData pathData = pathLayout.path().get(i);
 			if (pathData.getDwellTime() > 0) {
 				if (vehicleExtraData.getIsManualAllowed()) {
 					nextStoppingIndexAto = Math.min(nextStoppingIndexAto, i);
-					// Find the next turnback
-					if (i < vehicleExtraData.immutablePath.size() - 1 && vehicleExtraData.immutablePath.get(i + 1).isOppositeRail(pathData)) {
+					// At the seam the next real rail is the first rail of the repeated path.
+					final int next = pathLayout.pathIndex(i + 1);
+					if (next < pathLayout.path().size() && pathLayout.path().get(next).isOppositeRail(pathData)) {
 						nextStoppingIndexManual = i;
 						vehicleExtraData.setStoppingPoint(pathData.getEndDistance());
 						break;
@@ -678,20 +687,24 @@ public class Vehicle extends VehicleSchema {
 	 * </ul>
 	 */
 	private void writeVehiclePositions(int currentIndex, Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions) {
+		writeVehiclePositions(currentIndex, vehiclePositions, false);
+	}
+
+	private void writeVehiclePositions(int currentIndex, Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions, boolean crossedSeam) {
 		final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
 		final @Nullable Position[] minMaxPositions = {null, null};
 		int index = currentIndex;
 
-		final boolean repeat = vehicleExtraData.getRepeatIndex2() > 0;
-		long ordinal = index + completedLaps * (vehicleExtraData.getRepeatIndex2() - vehicleExtraData.getRepeatIndex1());
+		final boolean repeat = pathLayout.repeatEndIndex() > 0;
+		long ordinal = index + completedLaps * pathLayout.railsPerLap();
 		double localHead = railProgress;
 		// The end marker itself has no physical extent.
-		if (repeat && index == vehicleExtraData.getRepeatIndex2()) {
+		if (repeat && index == pathLayout.repeatEndIndex()) {
 			ordinal--;
 			index--;
 		}
 		while (ordinal >= 0) {
-			final PathData pathData = vehicleExtraData.immutablePath.get(index);
+			final PathData pathData = pathLayout.path().get(index);
 			final Position position1 = pathData.getOrderedPosition1();
 			final Position position2 = pathData.getOrderedPosition2();
 			minMaxPositions[0] = Position.getMin(minMaxPositions[0], Position.getMin(position1, position2));
@@ -722,16 +735,16 @@ public class Vehicle extends VehicleSchema {
 			}
 
 			ordinal--;
-			if (repeat && index == vehicleExtraData.getRepeatIndex1() && ordinal >= vehicleExtraData.getRepeatIndex1()) {
-				localHead += repeatLength();
-				index = vehicleExtraData.getRepeatIndex2() - 1;
+			if (repeat && index == pathLayout.repeatStartIndex() && ordinal >= pathLayout.repeatStartIndex()) {
+				localHead += pathLayout.repeatLength();
+				index = pathLayout.repeatEndIndex() - 1;
 			} else index--;
 		}
 
 		if (siding != null) {
 			if (siding.getArea() != null) {
 				// Snapshot this step before updating the platform info, rider list and manual status.
-				final boolean needsUpdate = vehicleExtraData.checkForUpdate();
+				final boolean needsUpdate = vehicleExtraData.checkForUpdate() || crossedSeam;
 				// TODO for continuous movement, maybe only send the path once rather than sending the entire path for each vehicle
 				final int pathUpdateIndex = transportMode.continuousMovement ? 0 : Math.max(0, index + 1);
 				simulator.clients.forEach(client -> {
@@ -749,12 +762,6 @@ public class Vehicle extends VehicleSchema {
 
 	private enum SimpleSignalCheck { PROBE, PRE_RESERVE, EXIT_CLEARANCE }
 
-	// The sentinel is not a rail. A read-only scan can wrap, but must stop before revisiting its first rail.
-	private int endOfSignalScan(int currentIndex) {
-		final int repeatEnd = vehicleExtraData.getRepeatIndex2();
-		return repeatEnd > 0 ? repeatEnd + Math.max(0, currentIndex - vehicleExtraData.getRepeatIndex1()) : vehicleExtraData.immutablePath.size();
-	}
-
 	/**
 	 * Checks if the rails ahead are clear up to a certain point (in terms of other vehicles or signals).
 	 *
@@ -766,15 +773,13 @@ public class Vehicle extends VehicleSchema {
 			final double startHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
 			if (limitByActiveRoutes(vehiclePositions, currentIndex, startHead, SidingCommon.ACCELERATION_DEFAULT, 0) < startHead) return 0;
 		}
-		final int repeatEnd = vehicleExtraData.getRepeatIndex2();
-		final int end = repeatEnd > 0 ? repeatEnd : vehicleExtraData.immutablePath.size();
+		final int end = pathLayout.physicalRailCount();
 		// Only the read-only clearance probe extends across the seam. Never reserve the next lap here.
-		final int restart = vehicleExtraData.getRepeatIndex1();
-		final int limit = check == SimpleSignalCheck.EXIT_CLEARANCE ? endOfSignalScan(currentIndex) : end;
+		final int limit = check == SimpleSignalCheck.EXIT_CLEARANCE ? pathLayout.endOfSinglePass(currentIndex) : end;
 		for (int i = currentIndex; vehiclePositions != null && i < limit; i++) {
-			final int index = i < end ? i : i - end + restart;
-			final PathData pathData = vehicleExtraData.immutablePath.get(index);
-			final double start = i < end ? checkRailProgress : checkRailProgress - repeatLength();
+			final int index = pathLayout.pathIndex(i);
+			final PathData pathData = pathLayout.path().get(index);
+			final double start = i < end ? checkRailProgress : checkRailProgress - pathLayout.repeatLength();
 			final double checkEnd = start + checkDistance + transportMode.stoppingSpace;
 			if (pathData.getStartDistance() >= checkEnd) break;
 
@@ -787,15 +792,7 @@ public class Vehicle extends VehicleSchema {
 			}
 
 			if (Utilities.isIntersecting(pathData.getStartDistance(), pathData.getEndDistance(), start, checkEnd)) {
-				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, start, checkEnd);
-				double closestOverlap = Double.POSITIVE_INFINITY;
-				for (final var frame : vehiclePositions) {
-					final VehiclePosition vehiclePosition = Data.tryGet(frame, pathData.getOrderedPosition1(), pathData.getOrderedPosition2());
-					if (vehiclePosition != null) {
-						final double overlap = vehiclePosition.getClosestOverlap(blockedBounds.leftDouble(), blockedBounds.rightDouble(), pathData.reversePositions, id);
-						if (overlap >= 0) closestOverlap = Math.min(closestOverlap, overlap);
-					}
-				}
+				final double closestOverlap = distanceToNearestOtherTrainOnRail(pathData, start, checkEnd, vehiclePositions);
 				if (Double.isFinite(closestOverlap)) return Math.max(0, blockedStartOffset + closestOverlap - transportMode.stoppingSpace);
 			}
 		}
@@ -803,18 +800,15 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	private boolean checkAndBlockSignal(int currentIndex, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, boolean reserveRail) {
-		final PathData entry = vehicleExtraData.immutablePath.get(currentIndex);
+		final PathData entry = pathLayout.path().get(currentIndex);
 		if (entry.getRail().isPathProtected()) return true;
 		if (!entry.getRail().hasSignalColors()) return false;
 
 		// Compare with the entry's original colors. A red/blue overlap does not extend red through blue.
-		final int repeatEnd = vehicleExtraData.getRepeatIndex2();
-		final int end = repeatEnd > 0 ? repeatEnd : vehicleExtraData.immutablePath.size();
-		final int restart = vehicleExtraData.getRepeatIndex1();
-		final int limit = endOfSignalScan(currentIndex);
+		final int limit = pathLayout.endOfSinglePass(currentIndex);
 		for (int i = currentIndex + 1; i < limit; i++) {
-			final int index = i < end ? i : i - end + restart;
-			final PathData exit = vehicleExtraData.immutablePath.get(index);
+			final int index = pathLayout.pathIndex(i);
+			final PathData exit = pathLayout.path().get(index);
 			if (!entry.getRail().sharesSignalColorWith(exit.getRail())) {
 				final double length = vehicleExtraData.getTotalVehicleLength();
 				final double clearance = railBlockedDistance(index, exit.getStartDistance(), length, vehiclePositions, SimpleSignalCheck.EXIT_CLEARANCE);

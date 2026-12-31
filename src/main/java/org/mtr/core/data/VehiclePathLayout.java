@@ -47,8 +47,12 @@ record VehiclePathLayout(ObjectImmutableList<PathData> path, int repeatStartInde
 				repeatStartIndex + (int) ((ordinal - repeatStartIndex) % railsPerLap());
 	}
 
+	double repeatStartDistance() {
+		return path.get(repeatStartIndex).getStartDistance();
+	}
+
 	double repeatLength() {
-		return repeatEndIndex == 0 ? 0 : totalDistance - path.get(repeatStartIndex).getStartDistance();
+		return repeatEndIndex == 0 ? 0 : totalDistance - repeatStartDistance();
 	}
 
 	// Project the original rail endpoint into the head's current lap, never via a cumulative double.
@@ -59,9 +63,14 @@ record VehiclePathLayout(ObjectImmutableList<PathData> path, int repeatStartInde
 		// The seam has two valid coordinates. Keep the exact platform end while approaching it,
 		// and the exact restart point for comparisons against rails in the following lap.
 		if (index == repeatEndIndex - 1 && railLap != headLap) {
-			return path.get(repeatStartIndex).getStartDistance() + (railLap + 1 - headLap) * repeatLength();
+			return repeatStartDistance() + (railLap + 1 - headLap) * repeatLength();
 		}
 		return path.get(index).getEndDistance() + (railLap - headLap) * repeatLength();
+	}
+
+	// Exclusive end of a forward scan, including the feeder if applicable and at most one full lap.
+	int endOfSinglePass(int fromIndex) {
+		return repeatEndIndex == 0 ? path.size() : repeatEndIndex + Math.max(0, fromIndex - repeatStartIndex);
 	}
 
 	int physicalRailCount() {

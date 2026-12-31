@@ -106,8 +106,8 @@ public final class TrainSignaling {
 		double start = Math.max(0, previousHead - data.getTotalVehicleLength());
 		final double end = Math.max(head, Math.min(head + brakingDistance, data.getStoppingPoint()));
 		if (vehicle.completedLaps() > 0) {
-			final double restart = data.immutablePath.get(data.getRepeatIndex1()).getStartDistance();
-			final double lap = data.getTotalDistance() - restart;
+			final double restart = vehicle.pathLayout.repeatStartDistance();
+			final double lap = vehicle.pathLayout.repeatLength();
 			// Express the previous tail in the head's current lap, never on the siding approach.
 			if (head < previousHead) start -= lap;
 			if (start < restart) {
@@ -120,7 +120,7 @@ public final class TrainSignaling {
 
 	private void protectSimpleTrainInterval(Vehicle vehicle, double start, double end) {
 		final VehicleExtraData data = vehicle.getVehicleExtraData();
-		final int size = data.getRepeatIndex2() > 0 ? data.getRepeatIndex2() : data.immutablePath.size();
+		final int size = vehicle.pathLayout.physicalRailCount();
 		final int first = Math.max(0, Utilities.getIndexFromConditionalList(data.immutablePath, start));
 		for (int i = first; i < size; i++) {
 			final PathData section = data.immutablePath.get(i);

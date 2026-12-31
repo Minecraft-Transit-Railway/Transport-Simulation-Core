@@ -52,7 +52,7 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
 	}
 
-	public VehicleExtraData copy(int pathUpdateIndex) {
+	private Fields copyWithoutPath() {
 		final Fields copy = new Fields(this);
 		// Isolate list membership. PathData (including its speed cache) and interchange entries
 		// are still shared with the simulator until the update has been encoded.
@@ -60,6 +60,31 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 		copy.vehicleCars = new ObjectArrayList<>(vehicleCars);
 		copy.ridingEntities = new ObjectArrayList<>(ridingEntities);
 		copy.interchangeColorsForStationNameList = new ObjectArrayList<>(interchangeColorsForStationNameList);
+		return copy;
+	}
+
+	VehicleExtraData copyRepeatingTrainPath(int firstIndex, boolean tailOnPreviousLap) {
+		final Fields copy = copyWithoutPath();
+		final int end = getRepeatIndex2();
+		if (tailOnPreviousLap) {
+			final double lap = totalDistance - path.get(getRepeatIndex1()).getStartDistance();
+			for (int i = firstIndex; i < end; i++) {
+				final PathData section = path.get(i);
+				copy.path.add(new PathData(section, section.getStartDistance() - lap, section.getEndDistance() - lap));
+			}
+		}
+		// The backwards scan can finish immediately before the first rail of this lap.
+		final int start = tailOnPreviousLap || firstIndex == end ? getRepeatIndex1() : firstIndex;
+		for (int i = start; i < end; i++) {
+			final PathData section = path.get(i);
+			if (i > start && section.getStartDistance() > stoppingPoint) break;
+			copy.path.add(section);
+		}
+		return new VehicleExtraData(copy);
+	}
+
+	public VehicleExtraData copy(int pathUpdateIndex) {
+		final Fields copy = copyWithoutPath();
 
 		for (int i = pathUpdateIndex; i <= path.size(); i++) {
 			if (i == path.size()) {

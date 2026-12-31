@@ -26,7 +26,7 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 			final Position start = incoming.reversePositions ? incoming.getOrderedPosition2() : incoming.getOrderedPosition1();
 			final Position end = incoming.reversePositions ? incoming.getOrderedPosition1() : incoming.getOrderedPosition2();
 			final Rail rail = Data.tryGet(simulator.positionsToRail, start, end);
-			final int nextIndex = i + 1 == vehiclePath.repeatEndIndex() ? vehiclePath.repeatStartIndex() : i + 1;
+			final int nextIndex = vehiclePath.pathIndex(i + 1);
 			final PathData outgoing = nextIndex < vehiclePath.physicalRailCount() ? vehiclePath.path().get(nextIndex) : null;
 			if (rail == null || rail.getTransportMode() != TransportMode.TRAIN || rail.getSpeedLimitMetersPerMillisecond(start) <= 0 ||
 					!rail.railMath.isValid() || incoming.getEndDistance() <= incoming.getStartDistance() ||

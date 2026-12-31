@@ -13,7 +13,7 @@ import org.mtr.core.tool.Angle;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mtr.core.data.TrainSimulationTestSupport.trainPositionFrames;
+import static org.mtr.core.data.TrainSimulationTestSupport.*;
 
 final class RepeatingRouteTest {
 	@TempDir Path temporaryDirectory;
@@ -30,7 +30,7 @@ final class RepeatingRouteTest {
 		final Platform platform;
 		final double circumference;
 		boolean through;
-		final java.util.Map<Vehicle, RouteSequence> publishedRoutes = new java.util.IdentityHashMap<>();
+		boolean unrollFirstLap;
 
 		Circuit(int platformLength, int... signals) {
 			sim = new Simulator("line", new String[]{"line"}, temporaryDirectory.resolve("ring" + ringTrial++), false);
@@ -38,11 +38,7 @@ final class RepeatingRouteTest {
 			expectedStatus = signals.length == 0 ? SidingSignalingPlan.Status.SIMPLE : SidingSignalingPlan.Status.PATH_BASED;
 			nodes = new Position[]{node(240), node(295), node(500), new Position(550, 0, 50), new Position(500, 0, 100),
 					new Position(140, 0, 100), new Position(90, 0, 50), node(140), node(platformStart), node(240)};
-			for (int i = 0; i < 8; i++) {
-				SidingPathInputTest.place(sim, Rail.newRail(nodes[i], directions[i], nodes[i + 1], directions[i + 1].getOpposite(), Rail.Shape.QUADRATIC,
-						0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(),
-						80, 80, false, false, true, false, true, TransportMode.TRAIN));
-			}
+			for (int i = 0; i < 8; i++) placeTrack(i, 80);
 			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(platformStart, 240, false));
 			platform = sim.platforms.iterator().next();
 			platform.setDwellTime(10000);
@@ -59,6 +55,12 @@ final class RepeatingRouteTest {
 			for (int i = 0; i < 9; i++) distance += rail(i).railMath.getLength();
 			circumference = distance;
 			((Data) sim).setCurrentMillis(1000);
+		}
+
+		void placeTrack(int index, int speedKilometersPerHour) {
+			SidingPathInputTest.place(sim, Rail.newRail(nodes[index], directions[index], nodes[index + 1], directions[index + 1].getOpposite(), Rail.Shape.QUADRATIC,
+					0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(),
+					speedKilometersPerHour, speedKilometersPerHour, false, false, true, false, true, TransportMode.TRAIN));
 		}
 
 		// These spacing tests need a fixed obstruction beyond the seam, even in busy traffic.
@@ -111,6 +113,8 @@ final class RepeatingRouteTest {
 					depot.getPath().add(new PathData(rail(i), i == 8 ? platform.getId() : 0,
 							i == 8 && !through ? 10000 : 0, i == 8 ? 1 : 0, nodes[i], nodes[i + 1]));
 				}
+				// Keep the same track geometry but move the wrap to the end of a second lap.
+				if (unrollFirstLap) depot.getPath().addAll(new ObjectArrayList<>(depot.getPath()));
 			} else {
 				final var search = ObjectArrayList.of(new SidingPathFinder<>(sim, platform, terminal, 0));
 				for (int j = 0; j < 100 && !search.isEmpty(); j++) {
@@ -136,7 +140,6 @@ final class RepeatingRouteTest {
 			siding.iterateVehicles(vehicles::add);
 			final Vehicle train = vehicles.getFirst();
 			train.simulate(50, trainPositionFrames(sim), null);
-			publishedRoutes.put(train, siding.getSignalingPlan().routes());
 			return train;
 		}
 
@@ -156,10 +159,10 @@ final class RepeatingRouteTest {
 			final MovementAuthority two = authority(follower);
 			if (one == null || two == null) return false;
 			for (long n = one.grantedThrough(); active(leader, n); n--) {
-				final var block = publishedRoutes.get(leader).endingAt(n);
+				final var block = one.blockAt(n);
 				if (!block.allowsFollowing()) continue;
 				for (long m = two.grantedThrough(); active(follower, m); m--) {
-					final var other = publishedRoutes.get(follower).endingAt(m);
+					final var other = two.blockAt(m);
 					if (block.endpoints().equals(other.endpoints()) && block.sameRails(other)) return true;
 				}
 			}
@@ -189,6 +192,81 @@ final class RepeatingRouteTest {
 		}
 
 		void tick() throws Exception { TrainSimulationTestSupport.tickSimulator(sim, 50); }
+	}
+
+	@Test void automaticThroughTrainIgnoresTheEndMarkerAtBothStepSizes() throws Exception {
+		for (int stepMillis : new int[]{50, 1000}) {
+			final Circuit line = new Circuit(40, 2, 5);
+			line.through = true;
+			final Vehicle train = line.train(20, 1050);
+			for (int time = 0; time < 120000 && train.completedLaps() == 0; time += stepMillis) tickSimulator(line.sim, stepMillis);
+			assertEquals(1, train.completedLaps());
+			assertEquals(80, train.speedMetersPerMillisecond() * 3600, 1E-6);
+		}
+	}
+
+	@Test void realSpeedRestrictionsMatchTheSameLineWithoutASeam() throws Exception {
+		for (int stepMillis : new int[]{50, 1000}) {
+			compareApproachToSpeedRestriction(stepMillis, 0, 40);
+			// The second rail begins 55 m past the seam. Braking from 80 to 20 km/h takes about 58 m.
+			compareApproachToSpeedRestriction(stepMillis, 1, 20);
+		}
+	}
+
+	private void compareApproachToSpeedRestriction(int stepMillis, int slowRail, int speedLimit) throws Exception {
+		final Circuit loop = new Circuit(40, 2, 5);
+		final Circuit control = new Circuit(40, 2, 5);
+		control.unrollFirstLap = true;
+		for (Circuit line : new Circuit[]{loop, control}) {
+			line.through = true;
+			line.placeTrack(slowRail, speedLimit);
+		}
+		final Vehicle train = loop.train(20, 1050);
+		final Vehicle reference = control.train(20, 1050);
+		boolean brakingBeforeSeam = false;
+		for (int time = 0; time < 150000; time += stepMillis) {
+			tickSimulator(loop.sim, stepMillis);
+			tickSimulator(control.sim, stepMillis);
+			final double progress = loop.position(train) + train.completedLaps() * loop.circumference;
+			assertEquals(control.position(reference), progress, 1E-6);
+			assertEquals(reference.speedMetersPerMillisecond(), train.speedMetersPerMillisecond(), 1E-9);
+			if (progress < loop.circumference - 65) continue;
+			final double target = train.getVehicleExtraData().getSpeedTarget();
+			assertEquals(reference.getVehicleExtraData().getSpeedTarget(), target, 1E-9);
+			if (train.completedLaps() == 0 && train.getVehicleExtraData().getPowerLevel() < 0) {
+				assertEquals(speedLimit, target * 3600, 1E-6);
+				brakingBeforeSeam = true;
+			}
+			if (progress >= loop.circumference + (slowRail == 0 ? 0 : loop.rail(0).railMath.getLength())) {
+				assertEquals(1, train.completedLaps());
+				assertEquals(0, reference.completedLaps());
+				assertEquals(speedLimit, target * 3600, 1E-6);
+				if (stepMillis == 50) assertTrue(brakingBeforeSeam);
+				return;
+			}
+		}
+		fail("Train did not reach the restriction");
+	}
+
+	@Test void driverCanPassTheSeamPlatformAndHandBackTheNextStopToAto() throws Exception {
+		final Circuit line = new Circuit(40, 2, 5);
+		final var train = manualTrain(line.sim, line.generateSiding(20, true, true));
+		driverAction(train, DriverAction.POWER);
+		line.tick();
+		final var authority = line.authority(train);
+		assertNotNull(authority);
+		for (int i = 0; i < 2000 && train.completedLaps() == 0; i++) {
+			line.tick();
+			assertTrue(train.isMoving(), "Unexpected stop at " + train.headPosition());
+		}
+		assertEquals(1, train.completedLaps());
+		assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
+		driverAction(train, DriverAction.DOORS_OR_ATO);
+		for (int i = 0; i < 2000 && train.isMoving(); i++) line.tick();
+		assertFalse(train.isMoving());
+		assertEquals(train.getVehicleExtraData().getTotalDistance(), train.headPosition());
+		assertEquals(1, train.completedLaps());
+		assertSame(authority, line.authority(train));
 	}
 
 	@Test void actualTailAndSharedOccupancySurviveRepeatedReturns() throws Exception {

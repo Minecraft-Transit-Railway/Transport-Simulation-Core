@@ -7,6 +7,8 @@ import org.mtr.core.simulation.Simulator;
 import org.mtr.core.simulation.SimulatorTestSupport;
 import org.mtr.core.tool.Angle;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.SidingPathInputTest.place;
 import static org.mtr.core.data.TransportMode.TRAIN;
@@ -27,6 +29,27 @@ final class TrainSimulationTestSupport {
 
 	static void tickSimulator(Simulator simulator, long millis) {
 		SimulatorTestSupport.step(simulator, millis);
+	}
+
+	static Vehicle manualTrain(Simulator simulator, Siding siding) {
+		siding.setIsManual(true);
+		siding.setMaxManualSpeed(80.0 / 3600);
+		siding.setManualToAutomaticTime(4000);
+		tickSimulator(simulator, 50);
+		final var trains = new ObjectArrayList<Vehicle>();
+		siding.iterateVehicles(trains::add);
+		assertEquals(1, trains.size());
+		return trains.getFirst();
+	}
+
+	enum DriverAction { POWER, DOORS_OR_ATO, LEAVE }
+
+	static void driverAction(Vehicle train, DriverAction action) {
+		final boolean driving = action != DriverAction.LEAVE;
+		final boolean toggle = action == DriverAction.DOORS_OR_ATO;
+		final int presses = action == DriverAction.POWER ? VehicleCommon.MAX_POWER_LEVEL - train.getVehicleExtraData().getPowerLevel() : 1;
+		for (int press = 0; press < presses; press++) train.updateRidingEntities(ObjectArrayList.of(new VehicleRidingEntity(
+				new UUID(1, 2), driving ? 0 : -1, 0, 0, 0, false, driving, action == DriverAction.POWER, false, toggle, toggle, false)));
 	}
 
 	static double readVehicleNumber(Vehicle train, String name) {

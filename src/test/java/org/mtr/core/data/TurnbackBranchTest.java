@@ -23,9 +23,13 @@ final class TurnbackBranchTest {
 
 	// Reverse east of the junction, call at the branch station, change ends there
 	// and reverse once more on the way to the depot.
-	private final class Branch {
-		final Simulator simulator = new Simulator("line", new String[]{"line"}, temporaryDirectory.resolve("run" + number++), false);
-		final Line line = new Line(simulator, 0, 80, false, true);
+	private Branch branch(int pocketLength, Position... intermediateNodes) {
+		return new Branch(temporaryDirectory.resolve("run" + number++), false, pocketLength, intermediateNodes);
+	}
+
+	static final class Branch {
+		final Simulator simulator;
+		final Line line;
 		final boolean reverseAtPlatform;
 		final Position junction;
 		final Position station = new Position(155, 0, 20);
@@ -34,11 +38,9 @@ final class TurnbackBranchTest {
 		final Platform destination;
 		Vehicle train;
 
-		Branch(int pocketLength, Position... intermediateNodes) {
-			this(false, pocketLength, intermediateNodes);
-		}
-
-		Branch(boolean reverseAtPlatform, int pocketLength, Position... intermediateNodes) {
+		Branch(Path world, boolean reverseAtPlatform, int pocketLength, Position... intermediateNodes) {
+			simulator = new Simulator("line", new String[]{"line"}, world, false);
+			line = new Line(simulator, 0, 80, false, true);
 			this.reverseAtPlatform = reverseAtPlatform;
 			junction = node(reverseAtPlatform ? 180 : 210);
 			turn = reverseAtPlatform ? 210 : 210 + pocketLength;
@@ -99,13 +101,18 @@ final class TurnbackBranchTest {
 			Data.put(trainPositionFrames(simulator).getLast(), section.getOrderedPosition1(), section.getOrderedPosition2(), old -> obstacle, Object2ObjectAVLTreeMap::new);
 		}
 
-		void arrive(long step) throws Exception {
+		SidingSignalingPlan generatePlan() {
 			if (reverseAtPlatform) line.findMainRoute(line.lastPlatform, destination);
 			else line.findMainRoute(destination);
 			line.siding.init();
 			final SidingSignalingPlan plan = line.refresh(destination);
 			line.siding.startGeneratingDepartures();
 			((Data) simulator).setCurrentMillis(1000);
+			return plan;
+		}
+
+		void arrive(long step) throws Exception {
+			final var plan = generatePlan();
 			assertTrue(line.siding.addDeparture(1050));
 			train = line.spawn();
 			train.simulate(50, trainPositionFrames(simulator), null);
@@ -145,7 +152,7 @@ final class TurnbackBranchTest {
 	@Test void fourCarsChangeEndsAndReachTheDepotAcrossBothLengthBoundaries() throws Exception {
 		for (long step : new long[]{50, 1000}) {
 			for (int length : new int[]{4, 39, 40, 48, 49}) {
-				final Branch b = new Branch(length);
+				final Branch b = branch(length);
 				b.installSignals();
 				b.arrive(step);
 				final Rail exit = b.rail(b.junction, b.station);
@@ -163,7 +170,7 @@ final class TurnbackBranchTest {
 
 	@Test void shortTurnbackMatchesLegacyPlacementAndPublishesTheNewBodyImmediately() throws Exception {
 		for (boolean pbs : new boolean[]{false, true}) {
-			final Branch b = new Branch(4);
+			final Branch b = branch(4);
 			b.line.depot.setUsePathBasedSignaling(pbs);
 			if (pbs) b.installSignals();
 			b.arrive(50);
@@ -188,7 +195,7 @@ final class TurnbackBranchTest {
 	@Test void blockedLastSectionLeavesTheEntireReturnUnclaimed() throws Exception {
 		final Position first = new Position(197, 0, 4);
 		final Position second = new Position(184, 0, 8);
-		final Branch b = new Branch(4, first, second);
+		final Branch b = branch(4, first, second);
 		b.installSignals(first, second);
 		b.arrive(50);
 		assertTrue(b.section(9).getEndDistance() < 254);
@@ -216,7 +223,7 @@ final class TurnbackBranchTest {
 	}
 
 	@Test void bodyAndSimpleReservationOnTheNewBranchBothPreventTheTransfer() throws Exception {
-		final Branch b = new Branch(4);
+		final Branch b = branch(4);
 		b.installSignals();
 		b.color(b.junction, b.station);
 		b.arrive(50);
@@ -246,7 +253,7 @@ final class TurnbackBranchTest {
 	}
 
 	@Test void colorSharedByArrivalAndExitSurvivesAnUncoloredPocket() throws Exception {
-		final Branch b = new Branch(4);
+		final Branch b = branch(4);
 		b.installSignals();
 		b.color(node(180), b.junction);
 		b.color(b.junction, b.station);
@@ -266,9 +273,40 @@ final class TurnbackBranchTest {
 		b.finishRoundTrip(50);
 	}
 
+	@Test void leavingDuringAuthorizedClosureDoesNotRestartPlatformDwell() throws Exception {
+		final Branch b = new Branch(temporaryDirectory.resolve("handover"), true, 40);
+		b.installSignals();
+		b.generatePlan();
+		b.train = manualTrain(b.simulator, b.line.siding);
+		driverAction(b.train, DriverAction.POWER);
+		for (int i = 0; i < 600 && b.head() < b.turn; i++) tickSimulator(b.simulator, 50);
+		assertEquals(b.turn, b.head());
+		final var authority = b.authority();
+		driverAction(b.train, DriverAction.DOORS_OR_ATO);
+		tickSimulator(b.simulator, 50);
+		assertTrue(b.train.getVehicleExtraData().getDoorMultiplier() > 0);
+		driverAction(b.train, DriverAction.POWER);
+		tickSimulator(b.simulator, 50);
+		final Rail branch = b.rail(b.junction, b.station);
+		assertTrue(branch.isPathProtected());
+		driverAction(b.train, DriverAction.LEAVE);
+		for (int i = 0; i < 240 && !b.train.getReversed(); i++) {
+			assertTrue(b.train.getVehicleExtraData().getDoorMultiplier() < 0, "Doors reopened after departure was granted");
+			assertTrue(branch.isPathProtected());
+			assertNotNull(b.body(4));
+			assertNull(b.body(7));
+			tickSimulator(b.simulator, 50);
+		}
+		assertTrue(b.train.getReversed());
+		assertSame(authority, b.authority());
+		assertEquals(250 + SidingCommon.ACCELERATION_DEFAULT, b.head());
+		assertNull(b.body(4));
+		assertNotNull(b.body(7));
+	}
+
 	@Test void stationTurnbackKeepsTheOldBodyThroughClosingAndRechecksTheNewBranch() throws Exception {
 		// The first turn is on a 30 m platform. The 40 m pocket is for the return trip.
-		final Branch b = new Branch(true, 40);
+		final Branch b = new Branch(temporaryDirectory.resolve("platform"), true, 40);
 		b.installSignals();
 		b.arrive(50);
 		final Rail inbound = b.rail(node(140), node(180));
@@ -304,7 +342,7 @@ final class TurnbackBranchTest {
 	}
 
 	@Test void technicalReversalCannotSkipAStopOrStartWithOnlyRoomForTheBody() throws Exception {
-		final Branch b = new Branch(4);
+		final Branch b = branch(4);
 		b.installSignals();
 		b.arrive(50);
 		final var authority = b.authority();
