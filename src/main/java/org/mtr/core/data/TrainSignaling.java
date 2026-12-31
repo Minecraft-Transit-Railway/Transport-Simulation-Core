@@ -70,10 +70,15 @@ public final class TrainSignaling {
 
 	// Run each siding exactly once. Existing route locks remain active through the simple-train phase.
 	public void forEachSidingInSimulationOrder(Consumer<Siding> simulate) {
+		forEachSidingInSimulationOrder(simulator.sidings, simulate);
+	}
+
+	// A subset must be closed under signaling conflicts and retain the simulator's siding order.
+	public void forEachSidingInSimulationOrder(Iterable<Siding> sidings, Consumer<Siding> simulate) {
 		simpleTrainProtection.clear();
 		simpleSidings.clear();
 		pathBasedSidings.clear();
-		for (final Siding siding : simulator.sidings) {
+		for (final Siding siding : sidings) {
 			final SidingSignalingPlan plan = siding.getSignalingPlan();
 			if (plan != null && plan.routes() != null) pathBasedSidings.add(siding);
 			else simpleSidings.add(siding);

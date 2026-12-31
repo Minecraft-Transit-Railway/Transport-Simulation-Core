@@ -89,23 +89,25 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	public void simulate(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions, @Nullable Long2ObjectOpenHashMap<LongObjectImmutablePair<Vehicle>> vehicleTimesAlongRoute) {
-		final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
+		final MovementAuthority authority;
 		final double previousHead = railProgress;
 		final int currentIndex;
 		final BooleanBooleanImmutablePair containsDriverAndDoorOverride = vehicleExtraData.containsDriverAndDoorOverride();
 		manualCooldown = vehicleExtraData.getIsManualAllowed() && containsDriverAndDoorOverride.leftBoolean() ? vehicleExtraData.getManualToAutomaticTime() : Math.max(0, manualCooldown - millisElapsed);
 		doorCooldown = vehicleExtraData.getDoorMultiplier() > 0 || containsDriverAndDoorOverride.rightBoolean() ? DOOR_MOVE_TIME + DOOR_DELAY : Math.max(0, doorCooldown - millisElapsed);
 
-		if (!getIsOnRoute()) {
+		final boolean wasOnRoute = getIsOnRoute();
+		if (!wasOnRoute || hasReachedDepot()) {
+			if (wasOnRoute) {
+				simulator.trainSignaling.endRun(this);
+				vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
+				passengers.forEach(ObjectArraySet::clear);
+			}
 			currentIndex = 0;
-			simulateInDepot();
-		} else if (hasReachedDepot()) {
-			if (authority != null) simulator.trainSignaling.endRun(this);
-			currentIndex = 0;
-			vehicleExtraData.setPowerLevel(Math.min(vehicleExtraData.getPowerLevel(), -1));
-			passengers.forEach(ObjectArraySet::clear);
-			simulateInDepot();
+			simulateInDepot(vehiclePositions);
+			authority = simulator.trainSignaling.authorityFor(this);
 		} else {
+			authority = simulator.trainSignaling.authorityFor(this);
 			currentIndex = Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress);
 			if (speed <= 0) {
 				// If the vehicle is stopped (at a platform or waiting for a signal)
@@ -115,9 +117,9 @@ public class Vehicle extends VehicleSchema {
 				// If the vehicle is moving normally
 				simulateMoving(millisElapsed, vehiclePositions, currentIndex, authority);
 			}
+			if (authority != null && getIsOnRoute()) authority.reportHeadPosition(railProgress);
 		}
 
-		if (authority != null && getIsOnRoute()) authority.reportHeadPosition(railProgress);
 		stoppingCooldown = Math.max(0, stoppingCooldown - millisElapsed);
 
 		if (vehiclePositions != null && vehiclePositions.size() > 1) {
@@ -209,6 +211,16 @@ public class Vehicle extends VehicleSchema {
 	 * @return whether the vehicle was dispatched
 	 */
 	public boolean tryStartUp(long newDepartureIndex, long newSidingDepartureTime, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
+		if (!tryDepartSiding(newDepartureIndex, newSidingDepartureTime, vehiclePositions)) return false;
+		if (vehiclePositions != null && vehiclePositions.size() > 1) {
+			writeVehiclePositions(Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress), vehiclePositions.get(1));
+		}
+		return true;
+	}
+
+	// A driver requests departure inside simulate(), which publishes occupancy once at the end
+	// of the step. Timetabled dispatch runs afterwards and publishes immediately in tryStartUp().
+	private boolean tryDepartSiding(long newDepartureIndex, long newSidingDepartureTime, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
 		vehicleExtraData.closeDoors();
 
 		if (isDeploymentBlocked(vehiclePositions)) {
@@ -217,10 +229,10 @@ public class Vehicle extends VehicleSchema {
 
 		final SidingSignalingPlan plan = siding == null ? null : siding.getSignalingPlan();
 		if (plan != null && !plan.canDispatch()) return false;
+		if (transportMode == TransportMode.TRAIN && vehicleExtraData.getIsManualAllowed() && (plan == null || vehiclePositions == null)) return false;
 		final MovementAuthority authority;
 		if (plan != null && plan.routes() != null && vehiclePositions != null) {
-			if (doorCooldown > 0 || getIsOnRoute() || transportMode != TransportMode.TRAIN ||
-					vehicleExtraData.getIsManualAllowed()) return false;
+			if (doorCooldown > 0 || getIsOnRoute() || transportMode != TransportMode.TRAIN) return false;
 			authority = simulator.trainSignaling.beginRun(siding, this);
 			final double firstHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
 			authority.requestApproach(firstHead, nextAutomaticStop(0));
@@ -237,10 +249,6 @@ public class Vehicle extends VehicleSchema {
 			return false;
 		}
 		if (authority != null) authority.reportHeadPosition(railProgress);
-
-		if (vehiclePositions != null && vehiclePositions.size() > 1) {
-			writeVehiclePositions(Utilities.getIndexFromConditionalList(vehicleExtraData.immutablePath, railProgress), vehiclePositions.get(1));
-		}
 		return true;
 	}
 
@@ -326,7 +334,7 @@ public class Vehicle extends VehicleSchema {
 		if (authority != null) authority.beginNextLap();
 	}
 
-	private void simulateInDepot() {
+	private void simulateInDepot(@Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
 		resetInDepot();
 		completedLaps = 0;
 		nextStoppingIndexAto = 0;
@@ -334,7 +342,11 @@ public class Vehicle extends VehicleSchema {
 		sidingDepartureTime = -1;
 
 		if (isCurrentlyManual() && vehicleExtraData.getPowerLevel() > 0) {
-			startUp(-1, simulator.getCurrentMillis());
+			if (transportMode == TransportMode.TRAIN) {
+				tryDepartSiding(-1, simulator.getCurrentMillis(), vehiclePositions);
+			} else {
+				startUp(-1, simulator.getCurrentMillis());
+			}
 		}
 	}
 
@@ -353,34 +365,39 @@ public class Vehicle extends VehicleSchema {
 			lastMovementMillis = simulator.getCurrentMillis();
 			if (vehicleExtraData.getPowerLevel() <= 0) return;
 		}
-		if (railProgress != pathData.getStartDistance()) {
-			if (authority != null) {
-				resumeFromSignal(authority, currentIndex, vehiclePositions);
-			} else if (railBlockedDistance(currentIndex, railProgress, 0, vehiclePositions, SimpleSignalCheck.PRE_RESERVE) < 0) {
+		final boolean atBoundary = railProgress == pathData.getStartDistance();
+		final PathData incoming = atBoundary ? Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1) : null;
+		final long totalDwellMillis = incoming == null ? 0 : incoming.getDwellTime();
+		// A driver can open the doors anywhere. While open, doorCooldown is renewed every step.
+		// Check authority before commanding closure, then recheck once closing is complete.
+		final boolean canRequestMovement = !holdDoors && (doorCooldown == 0 || vehicleExtraData.getDoorMultiplier() > 0);
+		if (authority != null && (totalDwellMillis == 0 || currentIndex - 1 != nextStoppingIndexAto)) {
+			if (canRequestMovement && vehiclePositions != null) {
+				final double firstHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
+				if (authorizedHeadPosition(authority, currentIndex, vehiclePositions, firstHead) >= firstHead) startUp(departureIndex, sidingDepartureTime);
+			}
+			return;
+		}
+		if (!atBoundary) {
+			if (railBlockedDistance(currentIndex, railProgress, 0, vehiclePositions, SimpleSignalCheck.PRE_RESERVE) < 0) {
 				startUp(departureIndex, sidingDepartureTime);
 			}
 			return;
 		}
 
 		// The end marker describes the stop, but the clearance check starts on the next real rail.
-		final PathData incoming = Utilities.getElement(vehicleExtraData.immutablePath, currentIndex - 1);
 		final int outgoingIndex = vehicleExtraData.getRepeatIndex2() > 0 && currentIndex == vehicleExtraData.getRepeatIndex2() ?
 				vehicleExtraData.getRepeatIndex1() : currentIndex;
 		final PathData outgoing = vehicleExtraData.immutablePath.get(outgoingIndex);
 		final boolean turnback = incoming != null && incoming.isOppositeRail(outgoing);
-		final long totalDwellMillis = incoming == null ? 0 : incoming.getDwellTime();
 		final long doorCloseTime = Math.max(totalDwellMillis / 2, totalDwellMillis - DOOR_MOVE_TIME - DOOR_DELAY);
 
-		if (authority != null && (currentIndex - 1 != nextStoppingIndexAto || totalDwellMillis == 0)) {
-			resumeFromSignal(authority, currentIndex, vehiclePositions);
-			return;
-		}
 		if (!manual && totalDwellMillis > 0 && elapsedDwellTime >= DOOR_DELAY && elapsedDwellTime < doorCloseTime) {
 			vehicleExtraData.openDoors();
 			lastMovementMillis = simulator.getCurrentMillis();
 		} else if (manual || elapsedDwellTime >= doorCloseTime) {
 			if (authority != null) {
-				if (!holdDoors && vehiclePositions != null) tryScheduledDeparture(authority, currentIndex, turnback, vehiclePositions);
+				if (canRequestMovement && vehiclePositions != null) tryScheduledDeparture(authority, currentIndex, turnback, vehiclePositions);
 			} else {
 				final double departureHead = outgoing.getStartDistance() + (turnback ? vehicleExtraData.getTotalVehicleLength() : 0);
 				if (railBlockedDistance(outgoingIndex, departureHead, 0, vehiclePositions, SimpleSignalCheck.PRE_RESERVE) < 0) {
@@ -434,25 +451,12 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	private void tryScheduledDeparture(MovementAuthority authority, int currentIndex, boolean turnback, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
-		// During the closing animation the grant is held. Recheck clearance once the doors are ready.
-		if (vehicleExtraData.getDoorMultiplier() < 0 && doorCooldown > 0) return;
 		final double required = turnback ? authority.requiredTurnbackPosition(currentIndex) : authority.requiredDeparturePosition(railProgress);
 		final double followingLimit = followingLimit(currentIndex, required, positions);
 		final double nextStop = nextAutomaticStop(currentIndex);
 		final boolean authorized = turnback ? authority.tryTurnback(currentIndex, nextStop, followingLimit) :
 				authority.tryDeparture(railProgress, nextStop, followingLimit);
-		if (!authorized) return;
-
-		// Holding a route does not consume this station stop. A failed recheck leaves closed doors closed.
-		if (vehicleExtraData.getDoorMultiplier() > 0) vehicleExtraData.closeDoors();
-		if (doorCooldown > 0) return;
-		startUp(departureIndex, sidingDepartureTime, turnback);
-	}
-
-	private void resumeFromSignal(MovementAuthority authority, int currentIndex, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions) {
-		if (positions == null || doorCooldown > 0) return;
-		final double firstHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
-		if (authorizedHeadPosition(authority, currentIndex, positions, firstHead) >= firstHead) startUp(departureIndex, sidingDepartureTime);
+		if (authorized) startUp(departureIndex, sidingDepartureTime, turnback);
 	}
 
 	private double authorizedHeadPosition(MovementAuthority authority, int currentIndex, ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions, double lookAhead) {

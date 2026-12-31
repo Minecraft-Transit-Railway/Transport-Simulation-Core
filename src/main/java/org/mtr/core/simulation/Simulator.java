@@ -296,50 +296,14 @@ public class Simulator extends Data implements Utilities {
 		}
 	}
 
-	/**
-	 * Fast-forward the listed depots through one full in-game day in one-second slices, leaving
-	 * the simulator's clock unchanged. Used by the dashboard "instant deploy" button so depot
-	 * vehicles are immediately spawned on every siding.
-	 *
-	 * <p>Jam state is rotated once per synthetic second and restored afterwards. This mirrors a
-	 * normal tick's one-tick hand-off, while preventing congestion encountered during the replay
-	 * from suppressing deployment for the whole day or leaking into the live simulation.</p>
-	 */
+	/** Retained for existing callers. Instant Deploy is disabled for all depots. */
 	public void instantDeployDepots(ObjectArrayList<Depot> depotsToInstantDeploy) {
-		final long oldLastMillis = lastMillis;
-		final long oldCurrentMillis = getCurrentMillis();
-		final LongOpenHashSet oldJammedRouteIds = new LongOpenHashSet(jammedRouteIds);
-		final LongOpenHashSet oldPreviouslyJammedRouteIds = new LongOpenHashSet(previouslyJammedRouteIds);
-
-		try {
-			for (int i = 0; i < MILLIS_PER_DAY; i += MILLIS_PER_SECOND) {
-				lastMillis = getCurrentMillis();
-				setCurrentMillis(lastMillis + MILLIS_PER_SECOND);
-				previouslyJammedRouteIds.clear();
-				previouslyJammedRouteIds.addAll(jammedRouteIds);
-				jammedRouteIds.clear();
-				depotsToInstantDeploy.forEach(depot -> depot.savedRails.forEach(siding -> siding.simulateVehicles(MILLIS_PER_SECOND, null)));
-			}
-		} finally {
-			lastMillis = oldLastMillis;
-			setCurrentMillis(oldCurrentMillis);
-			jammedRouteIds.clear();
-			jammedRouteIds.addAll(oldJammedRouteIds);
-			previouslyJammedRouteIds.clear();
-			previouslyJammedRouteIds.addAll(oldPreviouslyJammedRouteIds);
-		}
+		// The former replay bypassed occupancy and interlocking, even on simple signals.
 	}
 
-	/**
-	 * Convenience overload of {@link #instantDeployDepots(ObjectArrayList)} that selects depots by
-	 * a name {@code filter} via {@link NameColorDataBase#getDataByName}.
-	 *
-	 * @param simulator simulator whose depots are scanned (typically {@code this} — kept as a
-	 *                  parameter so the method matches the embedding mod's existing signature)
-	 * @param filter    case-insensitive name filter
-	 */
+	/** Name-based counterpart of {@link #instantDeployDepots(ObjectArrayList)}. */
 	public void instantDeployDepotsByName(Simulator simulator, String filter) {
-		instantDeployDepots(NameColorDataBase.getDataByName(simulator.depots, filter));
+		// Ignore the command without scanning the network.
 	}
 
 	/**
@@ -561,22 +525,42 @@ public class Simulator extends Data implements Utilities {
 		return vehiclePositions.get(TransportMode.TRAIN.ordinal());
 	}
 
-	// Advance exactly once. The caller decides how a failed step should be reported.
-	void step(long millisElapsed) {
+	void advanceClock(long millisElapsed) {
 		lastMillis = getCurrentMillis();
 		setCurrentMillis(lastMillis + millisElapsed);
-		currentPassengerDirectionsRequests = 0;
+	}
 
-		vehiclePositions.forEach(vehiclePositionsForTransportMode -> {
-			if (!vehiclePositionsForTransportMode.isEmpty()) {
-				vehiclePositionsForTransportMode.removeFirst();
-			}
-			vehiclePositionsForTransportMode.add(new Object2ObjectAVLTreeMap<>());
-		});
+	static void rotateVehiclePositions(ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> frames) {
+		if (!frames.isEmpty()) frames.removeFirst();
+		frames.add(new Object2ObjectAVLTreeMap<>());
+	}
 
-		final Client[] clientsSnapshot = clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]);
-		rails.forEach(rail -> rail.tick1(clientsSnapshot));
+	// Finish rotating every rail before any manual block propagates to its neighbours.
+	static void tickRailSignals(Iterable<Rail> rails, Client[] clients, long millisElapsed) {
+		rails.forEach(rail -> rail.tick1(clients));
 		rails.forEach(rail -> rail.tick2(millisElapsed));
+	}
+
+	void rotateRouteCongestion() {
+		// Preserve the previous tick's result while sidings are simulated. Without this one-tick
+		// hand-off, a depot that happens to be iterated before the stalled train cannot observe the
+		// congestion and may dispatch another vehicle into the same route.
+		previouslyJammedRouteIds.clear();
+		previouslyJammedRouteIds.addAll(jammedRouteIds);
+		jammedRouteIds.clear();
+	}
+
+	void simulateSidingVehicles(long millisElapsed, Iterable<Siding> sidings) {
+		rotateRouteCongestion();
+		trainSignaling.forEachSidingInSimulationOrder(sidings, siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
+	}
+
+	// Advance exactly once. The caller decides how a failed step should be reported.
+	void step(long millisElapsed) {
+		advanceClock(millisElapsed);
+		currentPassengerDirectionsRequests = 0;
+		vehiclePositions.forEach(Simulator::rotateVehiclePositions);
+		tickRailSignals(rails, clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]), millisElapsed);
 		depots.forEach(Depot::tick);
 
 		// Try setting a siding's default path data
@@ -585,13 +569,7 @@ public class Simulator extends Data implements Utilities {
 			sync();
 		}
 
-		// Preserve the previous tick's result while sidings are simulated. Without this one-tick
-		// hand-off, a depot that happens to be iterated before the stalled train cannot observe the
-		// congestion and may dispatch another vehicle into the same route.
-		previouslyJammedRouteIds.clear();
-		previouslyJammedRouteIds.addAll(jammedRouteIds);
-		jammedRouteIds.clear();
-		trainSignaling.forEachSidingInSimulationOrder(siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
+		simulateSidingVehicles(millisElapsed, sidings);
 		clients.forEach(client -> client.sendUpdates(this));
 
 		if (autoSave) {

@@ -7,12 +7,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.msgpack.core.MessagePack;
 import org.mtr.core.operation.DeleteDataRequest;
 import org.mtr.core.operation.DepotOperationByIds;
+import org.mtr.core.operation.DepotOperationByName;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 
 import java.nio.file.Path;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.SidingPathInputTest.*;
@@ -140,6 +142,146 @@ final class DepotSignalRefreshTest {
 		siding.iterateVehicles(vehicles::add);
 		assertEquals(1, vehicles.size());
 		return vehicles.getFirst();
+	}
+
+	@Test
+	void instantDeployLeavesSimpleTrainsUntouched() {
+		assertInstantDeployIgnored(false);
+	}
+
+	@Test
+	void instantDeployLeavesPbsTrainsAndLocksUntouched() {
+		assertInstantDeployIgnored(true);
+	}
+
+	private void assertInstantDeployIgnored(boolean pbs) {
+		depot.setUsePathBasedSignaling(pbs);
+		registerAreasAndRoute();
+		requestRefresh();
+		finishMainRoute();
+		assertEquals(pbs ? PATH_BASED : SIMPLE, finish(first).status());
+		finish(second);
+		((Data) simulator).setCurrentMillis(0);
+		assertTrue(first.addDeparture(1050));
+		final var byIds = new DepotOperationByIds();
+		byIds.addDepotId(depot.getId());
+		final var byName = new DepotOperationByName();
+		byName.setFilter(depot.getName());
+		OperationProcessor.process(OperationProcessor.INSTANT_DEPLOY_BY_DEPOT_IDS, byIds, simulator);
+		OperationProcessor.process(OperationProcessor.INSTANT_DEPLOY_BY_DEPOT_NAME, byName, simulator);
+		first.iterateVehicles(train -> fail("Instant Deploy spawned a vehicle"));
+
+		for (int i = 0; i < 15; i++) tickSimulator(simulator, 100);
+		final Vehicle train = onlyTrain(first);
+		assertTrue(train.getIsOnRoute());
+		final double head = train.headPosition();
+		final var authority = simulator.trainSignaling.authorityFor(train);
+		assertEquals(pbs, authority != null);
+		final var occupancy = trainPositionFrames(simulator).getLast();
+		OperationProcessor.process(OperationProcessor.INSTANT_DEPLOY_BY_DEPOT_IDS, byIds, simulator);
+		OperationProcessor.process(OperationProcessor.INSTANT_DEPLOY_BY_DEPOT_NAME, byName, simulator);
+		assertEquals(1500, simulator.getCurrentMillis());
+		assertSame(train, onlyTrain(first));
+		assertEquals(head, train.headPosition());
+		assertSame(authority, simulator.trainSignaling.authorityFor(train));
+		assertSame(occupancy, trainPositionFrames(simulator).getLast());
+		tickSimulator(simulator, 100);
+		assertTrue(train.headPosition() > head);
+	}
+
+	private Vehicle manualTrain() {
+		registerAreasAndRoute();
+		first.setIsManual(true);
+		first.setMaxManualSpeed(80.0 / 3600);
+		first.setManualToAutomaticTime(4000);
+		requestRefresh();
+		finishMainRoute();
+		finish(first);
+		finish(second);
+		((Data) simulator).setCurrentMillis(0);
+		tickSimulator(simulator, 100);
+		return onlyTrain(first);
+	}
+
+	private static void driverInput(Vehicle train, boolean accelerate, boolean toggleAto) {
+		train.updateRidingEntities(ObjectArrayList.of(new VehicleRidingEntity(
+				new UUID(1, 2), 0, 0, 0, 0, false, true, accelerate, false, false, toggleAto, false)));
+	}
+
+	@Test
+	void manualDepartureWaitsForTheFirstRouteAndKeepsItAcrossAtoChanges() {
+		final Vehicle train = manualTrain();
+		assertTrue(second.addDeparture(1050));
+		for (int i = 0; i < 12; i++) tickSimulator(simulator, 100);
+		assertNotNull(simulator.trainSignaling.authorityFor(onlyTrain(second)));
+		for (int i = 0; i < 20; i++) driverInput(train, true, false);
+		tickSimulator(simulator, 100);
+		assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
+		assertFalse(train.getIsOnRoute());
+		assertNull(simulator.trainSignaling.authorityFor(train));
+
+		second.clearVehicles();
+		for (int i = 0; i < 10 && !train.isMoving(); i++) tickSimulator(simulator, 100);
+		final var authority = simulator.trainSignaling.authorityFor(train);
+		assertNotNull(authority);
+		assertTrue(train.isMoving());
+		assertEquals(-1, train.getDepartureIndex());
+		assertTrue(train.headPosition() <= authority.waitingPosition());
+
+		driverInput(train, false, true);
+		tickSimulator(simulator, 100);
+		assertFalse(train.getVehicleExtraData().getIsCurrentlyManual());
+		assertSame(authority, simulator.trainSignaling.authorityFor(train));
+		driverInput(train, true, false);
+		tickSimulator(simulator, 100);
+		assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
+		assertSame(authority, simulator.trainSignaling.authorityFor(train));
+		first.clearVehicles();
+		assertFalse(simulator.trainSignaling.hasActiveRuns());
+	}
+
+	@Test
+	void driverLeavesWithDoorsOpenBetweenStops() {
+		final Vehicle train = manualTrain();
+		final var driver = new UUID(1, 2);
+		for (int i = 0; i < 16; i++) driverInput(train, true, false);
+		for (int i = 0; i < 100 && train.headPosition() < 120; i++) tickSimulator(simulator, 100);
+		assertTrue(train.isMoving());
+		for (int i = 0; i < 16; i++) train.updateRidingEntities(ObjectArrayList.of(
+				new VehicleRidingEntity(driver, 0, 0, 0, 0, false, true, false, true, false, false, false)));
+		for (int i = 0; i < 20 && train.isMoving(); i++) tickSimulator(simulator, 100);
+		final var authority = simulator.trainSignaling.authorityFor(train);
+		final double stopped = train.headPosition();
+		assertNotNull(authority);
+		assertTrue(stopped > 120 && stopped < 180);
+		assertFalse(train.isMoving());
+		train.updateRidingEntities(ObjectArrayList.of(
+				new VehicleRidingEntity(driver, 0, 0, 0, 0, false, true, false, false, true, true, false)));
+		tickSimulator(simulator, 100);
+		train.updateRidingEntities(ObjectArrayList.of(
+				new VehicleRidingEntity(driver, -1, 0, 0, 0, false, false, false, false, false, false, false)));
+		for (int i = 0; i < 39; i++) tickSimulator(simulator, 100);
+		assertTrue(train.getVehicleExtraData().getDoorMultiplier() > 0);
+		assertEquals(stopped, train.headPosition());
+		tickSimulator(simulator, 100);
+		assertFalse(train.getVehicleExtraData().getIsCurrentlyManual());
+		assertTrue(train.getVehicleExtraData().getDoorMultiplier() < 0);
+		assertEquals(stopped, train.headPosition());
+		for (int i = 0; i < 60 && !train.isMoving(); i++) tickSimulator(simulator, 100);
+		assertTrue(train.headPosition() > stopped);
+		assertSame(authority, simulator.trainSignaling.authorityFor(train));
+	}
+
+	@Test
+	void manualTractionCannotBypassAnInvalidPbsPlan() {
+		simulator.pathSignals.clear();
+		final Vehicle train = manualTrain();
+		assertEquals(NO_MAIN_ROUTE_SIGNAL, first.getSignalingPlan().status());
+		for (int i = 0; i < 20; i++) driverInput(train, true, false);
+		tickSimulator(simulator, 100);
+		assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
+		assertFalse(train.getIsOnRoute());
+		assertNull(simulator.trainSignaling.authorityFor(train));
 	}
 
 	private void removeOccupiedSiding(boolean removeRail) {

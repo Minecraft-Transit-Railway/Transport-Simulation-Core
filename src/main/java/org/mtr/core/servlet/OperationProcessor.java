@@ -84,11 +84,11 @@ public final class OperationProcessor {
 	 */
 	public static final String CLEAR_BY_DEPOT_NAME = "clear_by_depot_name";
 	/**
-	 * Instantly fast-forward depots through one in-game day, by id list.
+	 * Legacy Instant Deploy by id list. Accepted as a no-op.
 	 */
 	public static final String INSTANT_DEPLOY_BY_DEPOT_IDS = "instant_deploy_by_depot_ids";
 	/**
-	 * Instantly fast-forward depots through one in-game day, by name filter.
+	 * Legacy Instant Deploy by name filter. Accepted as a no-op.
 	 */
 	public static final String INSTANT_DEPLOY_BY_DEPOT_NAME = "instant_deploy_by_depot_name";
 
