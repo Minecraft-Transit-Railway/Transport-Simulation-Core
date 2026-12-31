@@ -65,6 +65,8 @@ public class Simulator extends Data implements Utilities {
 	@Override
 	protected void syncLocalData() {
 		sidings.removeIf(SavedRailBase::isInvalidSavedRail);
+		// Direct deletion, invalid rails and failed siding ticks all converge here.
+		final Siding[] previousSidings = sidingIdMap.values().toArray(Siding[]::new);
 		mapIds(sidingIdMap, sidings);
 		mapIds(depotIdMap, depots);
 		mapIds(homeIdMap, homes);
@@ -80,6 +82,15 @@ public class Simulator extends Data implements Utilities {
 			depot.writeRouteCache(routeIdMap);
 			depot.writePathCache();
 		});
+
+		// Finish pending generation only after the surviving sidings have been rebound.
+		for (final Siding siding : previousSidings) {
+			if (sidingIdMap.get(siding.getId()) != siding) {
+				siding.clearVehicles();
+				final Depot depot = siding.getArea();
+				if (depot != null && depotIdMap.get(depot.getId()) == depot) depot.onSidingRemoved(siding);
+			}
+		}
 	}
 
 	private long lastMillis;

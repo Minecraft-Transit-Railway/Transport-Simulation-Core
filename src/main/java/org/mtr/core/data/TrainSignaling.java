@@ -56,6 +56,10 @@ public final class TrainSignaling {
 		if (observer != null) observer.waitingDeparture(vehicle, expired);
 	}
 
+	void forEachActiveRun(Consumer<MovementAuthority> consumer) {
+		runs.values().forEach(consumer);
+	}
+
 	void forEachQueue(Consumer<List<RouteLockUse>> consumer) {
 		activeRouteLocks.movingBlockSequences.values().forEach(queue -> consumer.accept(List.copyOf(queue)));
 	}

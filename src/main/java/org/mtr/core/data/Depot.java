@@ -141,6 +141,17 @@ public final class Depot extends DepotSchema implements Utilities {
 		}, (startSavedRail, endSavedRail) -> updateGenerationStatus(GeneratedStatus.PATH_NOT_FOUND, startSavedRail.getId(), endSavedRail.getId(), "Path not found for %s"));
 	}
 
+	/** A removed siding will never tick again to finish its part of the search. */
+	public void onSidingRemoved(Siding siding) {
+		if (savedRails.isEmpty() && onGenerationComplete != null) {
+			cancelPathSearches();
+			updateGenerationStatus(GeneratedStatus.NO_SIDINGS, 0, 0, "No sidings in %s");
+		} else if (generatingSidings.get(siding.getId()) == siding) {
+			siding.cancelRouteGeneration();
+			finishGeneratingPath(siding.getId());
+		}
+	}
+
 	/**
 	 * Mark a siding's path generation as complete. When all sidings are done the departure
 	 * timetable is regenerated.
@@ -321,14 +332,18 @@ public final class Depot extends DepotSchema implements Utilities {
 		lastGeneratedFailedSidingCount++;
 	}
 
+	private void cancelPathSearches() {
+		sidingPathFinders.clear();
+		generatingSidings.values().forEach(Siding::cancelRouteGeneration);
+		generatingSidings.clear();
+	}
+
 	private void generateMainRoute(PathSignalConfiguration.Snapshot pathSignals, OnGenerationComplete newOnGenerationComplete) {
 		if (onGenerationComplete != null) {
 			onGenerationComplete.accept(true);
 		}
 		// The next main search reuses the same path. Retire any siding still reading the previous one.
-		sidingPathFinders.clear();
-		generatingSidings.values().forEach(Siding::cancelRouteGeneration);
-		generatingSidings.clear();
+		cancelPathSearches();
 		pathSignalsForGeneration = pathSignals;
 		onGenerationComplete = newOnGenerationComplete;
 

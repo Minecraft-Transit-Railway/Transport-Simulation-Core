@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mtr.core.data.TrainSignaling.MovementAuthority;
+import org.mtr.core.operation.DeleteDataRequest;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 
@@ -150,6 +151,39 @@ final class SharedRouteTest {
 			assertTrue(gotAB && gotBC && passedB);
 			assertEquals(!share, stoppedBeforeA);
 			assertEquals(C - 8, line.head(line.follower), 1E-5);
+		}
+	}
+
+	@Test void removingEitherSidingWhileSharingKeepsTheOtherTrainsTrackAndColor() throws Exception {
+		for (boolean removeLeader : new boolean[]{true, false}) {
+			final Line line = new Line(true, removeLeader, Layout.COLORED);
+			final Simulator simulator = line.simulator;
+			// The delete request rebuilds depot ownership from geometry.
+			for (final Siding siding : simulator.sidings) {
+				final int z = siding.containsPos(node(0, 0)) ? 0 : 20;
+				final Depot depot = siding.getArea();
+				depot.setCorners(new Position(-5, -5, z - 5), new Position(85, 5, z + 5));
+				simulator.depots.add(depot);
+			}
+			simulator.sync();
+			for (int i = 0; i < 1000 && (line.authority(line.follower) == null || line.authority(line.follower).grantedThrough() < 3); i++) line.tick();
+			assertTrue(line.authority(line.follower).grantedThrough() >= 3);
+			assertTrue(line.head(line.leader) - LENGTH < 330);
+			final Rail shared = Data.tryGet(simulator.positionsToRail, node(270, 0), node(330, 0));
+			assertTrue(shared.hasSignalColors());
+			shared.forEachPathResource((resource, color) -> assertSame(line.follower, resource.holder().owner.vehicle()));
+			final Vehicle removed = removeLeader ? line.leader : line.follower;
+			final Vehicle survivor = removeLeader ? line.follower : line.leader;
+			final MovementAuthority original = line.authority(survivor);
+			new DeleteDataRequest().addSidingId(removed.getVehicleExtraData().getSidingId()).delete(simulator);
+
+			assertNull(line.authority(removed));
+			assertSame(original, line.authority(survivor));
+			shared.forEachPathResource((resource, color) -> assertSame(survivor, resource.holder().owner.vehicle()));
+			simulator.trainSignaling.forEachQueue(queue -> queue.forEach(use -> assertSame(original, use.owner)));
+			for (int i = 0; i < 700 && line.head(survivor) <= B; i++) line.tick();
+			assertTrue(line.head(survivor) > B);
+			assertFalse(shared.isPathProtected());
 		}
 	}
 

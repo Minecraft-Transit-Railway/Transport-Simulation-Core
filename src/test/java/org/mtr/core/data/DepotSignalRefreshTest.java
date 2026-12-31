@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.msgpack.core.MessagePack;
+import org.mtr.core.operation.DeleteDataRequest;
 import org.mtr.core.operation.DepotOperationByIds;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
@@ -99,8 +100,7 @@ final class DepotSignalRefreshTest {
 		assertEquals(expected, section.allowsFollowing());
 	}
 
-	@Test
-	void reloadCompilesSavedSignalsBeforeTheFirstRefresh() {
+	private void registerAreasAndRoute() {
 		// Preserve the real area and route ownership that sync reconstructs on load.
 		depot.setName("Depot");
 		depot.setCorners(new Position(-10, -5, -10), new Position(90, 5, 40));
@@ -115,6 +115,11 @@ final class DepotSignalRefreshTest {
 			simulator.stations.add(station);
 		}
 		simulator.sync();
+	}
+
+	@Test
+	void reloadCompilesSavedSignalsBeforeTheFirstRefresh() {
+		registerAreasAndRoute();
 		requestRefresh();
 		finishMainRoute();
 		assertSharedSection(finish(first), true);
@@ -128,6 +133,93 @@ final class DepotSignalRefreshTest {
 		for (final Siding siding : copy.sidings) {
 			assertSharedSection(siding.getSignalingPlan(), true);
 		}
+	}
+
+	private Vehicle onlyTrain(Siding siding) {
+		final var vehicles = new ObjectArrayList<Vehicle>();
+		siding.iterateVehicles(vehicles::add);
+		assertEquals(1, vehicles.size());
+		return vehicles.getFirst();
+	}
+
+	private void removeOccupiedSiding(boolean removeRail) {
+		registerAreasAndRoute();
+		requestRefresh();
+		finishMainRoute();
+		finish(first);
+		finish(second);
+		((Data) simulator).setCurrentMillis(0);
+		assertTrue(first.addDeparture(1050));
+		assertTrue(second.addDeparture(11100));
+		for (int i = 0; i < 115; i++) tickSimulator(simulator, 100);
+
+		final Vehicle leader = onlyTrain(first);
+		final Vehicle waiting = onlyTrain(second);
+		final Rail platform = Data.tryGet(simulator.positionsToRail, node(180, 0), node(220, 0));
+		final var authority = simulator.trainSignaling.authorityFor(leader);
+		assertNotNull(authority);
+		assertTrue(platform.isPathProtected());
+		assertFalse(waiting.getIsOnRoute());
+
+		final var removal = new DeleteDataRequest();
+		if (removeRail) removal.addRailId(first.rail.getHexId());
+		else removal.addSidingId(first.getId());
+		removal.delete(simulator);
+
+		assertFalse(simulator.sidings.contains(first));
+		assertNull(simulator.trainSignaling.authorityFor(leader));
+		assertEquals(0, authority.activeUseCount());
+		assertFalse(platform.isPathProtected());
+		assertNull(first.getVehicleById(leader.getId()));
+		// The last occupancy snapshot still protects this step. The pending train can retry.
+		tickSimulator(simulator, 100);
+		assertFalse(waiting.getIsOnRoute());
+		tickSimulator(simulator, 100);
+		assertTrue(waiting.getIsOnRoute());
+		assertNotNull(simulator.trainSignaling.authorityFor(waiting));
+		assertTrue(platform.isPathProtected());
+	}
+
+	@Test
+	void deletingSidingReleasesItsTrainAndLetsWaitingDepartureRetry() {
+		removeOccupiedSiding(false);
+	}
+
+	@Test
+	void deletingSidingRailReleasesItsTrainAndLetsWaitingDepartureRetry() {
+		removeOccupiedSiding(true);
+	}
+
+	@Test
+	void deletingLastPendingSidingPublishesTimetableForTheSurvivor() {
+		registerAreasAndRoute();
+		depot.getRealTimeDepartures().add(1050L);
+		((Data) simulator).setCurrentMillis(0);
+		requestRefresh();
+		finishMainRoute();
+		finish(second);
+		new DeleteDataRequest().addSidingId(first.getId()).delete(simulator);
+		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		for (int i = 0; i < 15; i++) tickSimulator(simulator, 100);
+		assertNotNull(simulator.trainSignaling.authorityFor(onlyTrain(second)));
+	}
+
+	@Test
+	void deletingAllSidingsDuringMainSearchReportsNoSidings() {
+		registerAreasAndRoute();
+		requestRefresh();
+		new DeleteDataRequest().addSidingId(first.getId()).addSidingId(second.getId()).delete(simulator);
+		for (int i = 0; i < 20; i++) depot.tick();
+		assertEquals(DepotCommon.GeneratedStatus.NO_SIDINGS, depot.getLastGeneratedStatus());
+	}
+
+	@Test
+	void deletingAllSidingsDuringGenerationReportsNoSidings() {
+		registerAreasAndRoute();
+		requestRefresh();
+		finishMainRoute();
+		new DeleteDataRequest().addSidingId(first.getId()).addSidingId(second.getId()).delete(simulator);
+		assertEquals(DepotCommon.GeneratedStatus.NO_SIDINGS, depot.getLastGeneratedStatus());
 	}
 
 	@Test
@@ -181,10 +273,7 @@ final class DepotSignalRefreshTest {
 
 	private Vehicle parkedTrain() {
 		first.simulateVehicles(50, null);
-		final var vehicles = new ObjectArrayList<Vehicle>();
-		first.iterateVehicles(vehicles::add);
-		assertEquals(1, vehicles.size());
-		return vehicles.getFirst();
+		return onlyTrain(first);
 	}
 
 	@Test
