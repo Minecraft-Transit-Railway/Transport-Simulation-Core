@@ -59,6 +59,15 @@ public class PathData extends PathDataSchema implements ConditionalList {
 		return rail == null ? defaultRail() : rail;
 	}
 
+	// A synthetic fallback is useful for rendering, but cannot support a restored authority.
+	boolean matchesPublishedTrainRail(Data data) {
+		final Rail actual = Data.tryGet(data.positionsToRail, startPosition, endPosition);
+		return actual != null && actual == rail && actual.getTransportMode() == TransportMode.TRAIN &&
+				actual.getStartAngle(startPosition) == startAngle && actual.getStartAngle(endPosition) == endAngle &&
+				actual.railMath.isValid() && actual.getSpeedLimitMetersPerMillisecond(startPosition) > 0 &&
+				(startDistance == endDistance || Math.abs(endDistance - startDistance - actual.railMath.getLength()) <= 1E-7);
+	}
+
 	public final long getSavedRailBaseId() {
 		return savedRailBaseId;
 	}

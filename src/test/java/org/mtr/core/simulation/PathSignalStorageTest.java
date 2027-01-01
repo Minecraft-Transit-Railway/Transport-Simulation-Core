@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.msgpack.core.MessagePack;
 import org.mtr.core.data.Position;
+import org.mtr.core.data.RailNode;
 import org.mtr.core.data.SignalLocation;
 import org.mtr.core.tool.Angle;
+import org.mtr.legacy.data.Migration40002;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -28,20 +30,29 @@ final class PathSignalStorageTest {
 		return new Simulator("line", DIMENSIONS, root, false);
 	}
 
-	private Path file() {
-		return root.resolve("line/path-signals.msgpack");
+	private Path file(String dimension) {
+		final String id = new RailNode(NODE, Map.of()).getHexId();
+		return root.resolve(dimension).resolve("rail_nodes").resolve(FileLoader.fileName(id));
+	}
+
+	private Path legacyFile() throws IOException {
+		final Path directory = Files.createDirectories(root.resolve("line"));
+		Files.writeString(directory.resolve("manifest.json"), """
+				{"schemaVersion":1,"namespaces":{"mtr":{"schemaVersion":40001}}}
+				""");
+		return directory.resolve("path-signals.msgpack");
 	}
 
 	@Test
 	void missingFileIsAnEmptyConfigurationAndDirectionsAreIndependent() throws IOException {
 		open().stop();
-		assertFalse(Files.exists(file()));
+		assertFalse(Files.exists(file("line")));
 		final Simulator simulator = open();
 		assertTrue(simulator.pathSignals.signals().isEmpty());
 		simulator.pathSignals.set(REVERSE, false);
 		simulator.pathSignals.set(FORWARD, true);
 		simulator.stop();
-		final byte[] first = Files.readAllBytes(file());
+		final byte[] first = Files.readAllBytes(file("line"));
 
 		final var loaded = Simulator.loadAll(root, DIMENSIONS, true);
 		assertEquals(Map.of(FORWARD, true, REVERSE, false), loaded.getFirst().pathSignals.signals());
@@ -49,7 +60,7 @@ final class PathSignalStorageTest {
 		loaded.getLast().pathSignals.set(FORWARD, true);
 		loaded.getLast().pathSignals.set(REVERSE, false);
 		loaded.getLast().stop();
-		assertArrayEquals(first, Files.readAllBytes(root.resolve("other/path-signals.msgpack")));
+		assertArrayEquals(first, Files.readAllBytes(file("other")));
 
 		loaded.getFirst().pathSignals.remove(FORWARD);
 		loaded.getFirst().stop();
@@ -57,6 +68,8 @@ final class PathSignalStorageTest {
 		assertEquals(Map.of(REVERSE, false), exclusiveOnly.pathSignals.signals());
 		exclusiveOnly.pathSignals.clear();
 		exclusiveOnly.stop();
+		assertFalse(Files.exists(file("line")));
+		assertTrue(Files.exists(file("other")));
 		assertTrue(open().pathSignals.signals().isEmpty());
 	}
 
@@ -73,8 +86,52 @@ final class PathSignalStorageTest {
 	}
 
 	@Test
-	void unreadableOrNewerConfigurationFailsClosed() throws IOException {
+	void migratesDirectionsTogetherAndNeverReadsTheLegacyFileAgain() throws IOException {
+		final Path legacy = legacyFile();
+		try (final var out = MessagePack.newDefaultBufferPacker()) {
+			out.packArrayHeader(2).packInt(1).packArrayHeader(2);
+			for (final SignalLocation signal : new SignalLocation[]{FORWARD, REVERSE}) {
+				out.packArrayHeader(5).packLong(NODE.x()).packLong(NODE.y()).packLong(NODE.z())
+						.packString(signal.travelDirection().name()).packBoolean(signal.equals(FORWARD));
+			}
+			Files.write(legacy, out.toByteArray());
+		}
+		final Simulator migrated = open();
+		final var expected = Map.of(FORWARD, true, REVERSE, false);
+		assertEquals(expected, migrated.pathSignals.signals());
+		assertEquals(1, migrated.pathSignals.nodes().size());
+		assertTrue(Files.isRegularFile(file("line")));
+		migrated.stop();
+		Files.write(legacy, new byte[]{0});
+		assertEquals(expected, open().pathSignals.signals());
+	}
+
+	@Test
+	void emptyNodeRowIsRemovedByTheNextSave() throws IOException {
 		open().stop();
+		final Path file = file("line");
+		Files.createDirectories(file.getParent());
+		Files.write(file, new byte[]{(byte) 0x80}); // empty MessagePack map
+		final Simulator loaded = open();
+		assertTrue(loaded.pathSignals.nodes().isEmpty());
+		loaded.stop();
+		assertFalse(Files.exists(file));
+	}
+
+	@Test
+	void unreadableNodeFailsClosed() throws IOException {
+		open().stop();
+		final Path file = file("line");
+		Files.createDirectories(file.getParent());
+		final byte[] corrupt = {(byte) 0x81};
+		Files.write(file, corrupt);
+		assertThrows(IllegalStateException.class, this::open);
+		assertArrayEquals(corrupt, Files.readAllBytes(file));
+	}
+
+	@Test
+	void unreadableOrNewerLegacyConfigurationFailsClosed() throws IOException {
+		final Path file = legacyFile();
 		try (final var out = MessagePack.newDefaultBufferPacker()) {
 			out.packArrayHeader(2).packInt(1).packArrayHeader(2);
 			for (int i = 0; i < 2; i++) {
@@ -87,11 +144,27 @@ final class PathSignalStorageTest {
 					{(byte) 0x92, 1, (byte) 0x91}, // truncated signal
 					{}
 			}) {
-				Files.write(file(), bytes);
-				final var error = assertThrows(IllegalStateException.class, this::open);
-				assertTrue(error.getMessage().contains(file().toString()));
-				assertArrayEquals(bytes, Files.readAllBytes(file()));
+				Files.write(file, bytes);
+				final var error = assertThrows(IOException.class, () -> Migration40002.migrate(file.getParent(), 40001));
+				assertTrue(error.getMessage().contains(file.toString()));
+				assertThrows(IllegalStateException.class, this::open);
+				assertArrayEquals(bytes, Files.readAllBytes(file));
 			}
+		}
+	}
+
+	@Test
+	void migrationRejectsOutOfRangePositionsBeforePublishingAnyRows() throws IOException {
+		final Path legacy = legacyFile();
+		try (final var out = MessagePack.newDefaultBufferPacker()) {
+			out.packArrayHeader(2).packInt(1).packArrayHeader(2);
+			for (long y : new long[]{NODE.y(), 2048}) {
+				out.packArrayHeader(5).packLong(NODE.x()).packLong(y).packLong(NODE.z()).packString("E").packBoolean(false);
+			}
+			Files.write(legacy, out.toByteArray());
+			assertThrows(IllegalStateException.class, this::open);
+			assertFalse(Files.exists(file("line")));
+			assertArrayEquals(out.toByteArray(), Files.readAllBytes(legacy));
 		}
 	}
 
@@ -99,12 +172,12 @@ final class PathSignalStorageTest {
 	void failedWriteIsReportedAndCanBeRetried() throws IOException {
 		final Simulator simulator = open();
 		simulator.pathSignals.set(FORWARD, true);
-		final Path obstacle = Files.createDirectory(file()).resolve("existing");
+		final Path obstacle = Files.createDirectories(file("line")).resolve("existing");
 		Files.writeString(obstacle, "content");
 		assertThrows(UncheckedIOException.class, simulator::stop);
 		assertEquals("content", Files.readString(obstacle));
 		Files.delete(obstacle);
-		Files.delete(file());
+		Files.delete(file("line"));
 		simulator.stop();
 		assertEquals(Map.of(FORWARD, true), open().pathSignals.signals());
 	}

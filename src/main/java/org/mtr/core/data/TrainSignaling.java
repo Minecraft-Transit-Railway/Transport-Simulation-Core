@@ -189,10 +189,17 @@ public final class TrainSignaling {
 		}
 
 		// Check this actual visit, including its own approach and next exit.
-		private boolean colorCrossesBoundary(ConflictResource resource) {
+		boolean colorCrossesBoundary(ConflictResource resource) {
 			final long number = exitBoundarySequenceNumber;
 			return (number > 1 && owner.routes.endingAt(number - 1).continuesColorTo(block, resource)) ||
 					block.continuesColorTo(owner.routes.endingAt(number + 1), resource);
+		}
+
+		// Comparable only on identical directed paths, including blocks straddling a loop seam.
+		double headFromEntrance() {
+			final long first = firstRailOrdinal();
+			return owner.reportedHeadPosition - (first == 0 ? owner.layout.path().getFirst().getStartDistance() :
+					owner.layout.railEndDistance(first - 1, owner.vehicle.completedLaps()));
 		}
 
 		boolean tailClearsEntryFor(RouteLockUse joining) {
@@ -226,6 +233,45 @@ public final class TrainSignaling {
 	@Nullable
 	MovementAuthority authorityFor(Vehicle vehicle) {
 		return runs.get(vehicle);
+	}
+
+	int sharedPosition(RouteLockUse use) {
+		final List<RouteLockUse> sequence = activeRouteLocks.sequenceFor(use);
+		return sequence.size() > 1 ? sequence.indexOf(use) : -1;
+	}
+
+	// Recreate a private candidate without making an admission request or touching any live locks.
+	MovementAuthority restoreAuthority(SidingSignalingPlan plan, Vehicle vehicle, long through) {
+		final MovementAuthority authority = new MovementAuthority(plan, vehicle);
+		if (through < 1 || through > Math.multiplyExact(vehicle.completedLaps() + 2, authority.routes.blocks().size()) ||
+				authority.routes.endingAt(through) == null || !(authority.trainLength > 0)) {
+			throw new IllegalArgumentException("Invalid grant for vehicle " + vehicle.getId());
+		}
+		authority.grantedThrough = through;
+		authority.reportedHeadPosition = vehicle.headPosition();
+		authority.committedTailPosition = vehicle.headPosition() - authority.trainLength;
+		double limit = Double.NEGATIVE_INFINITY;
+		for (long exit = through; exit > 0; exit--) {
+			final RouteLockUse use = new RouteLockUse(authority, exit, authority.routes.endingAt(exit));
+			if (use.releaseThrough(authority.committedTailPosition)) break;
+			authority.activeUses.add(use);
+			limit = use.waitingPosition(limit);
+			if (authority.activeUses.size() > authority.routes.blocks().size()) {
+				throw new IllegalArgumentException("Grant extends beyond one circuit for vehicle " + vehicle.getId());
+			}
+		}
+		if (!(limit >= vehicle.headPosition() - 1E-7)) throw new IllegalArgumentException("Head beyond grant for vehicle " + vehicle.getId());
+		authority.waitingPosition = Math.max(limit, vehicle.headPosition());
+		Collections.reverse(authority.activeUses);
+		return authority;
+	}
+
+	// Registering new uses would reclaim released prefixes. Publish the checked suffix holders only.
+	void restoreRuns(List<MovementAuthority> authorities, Map<EndpointPair, List<RouteLockUse>> queues, Map<ConflictResource, RouteLockUse> holders) {
+		if (!runs.isEmpty() || !activeRouteLocks.movingBlockSequences.isEmpty()) throw new IllegalStateException("Interlocking already active");
+		for (final MovementAuthority authority : authorities) runs.put(authority.vehicle, authority);
+		activeRouteLocks.movingBlockSequences.putAll(queues);
+		holders.forEach((resource, owner) -> resource.lastUse = owner);
 	}
 
 	MovementAuthority beginRun(Siding siding, Vehicle vehicle) {

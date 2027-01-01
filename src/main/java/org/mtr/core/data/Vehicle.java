@@ -6,14 +6,19 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongObjectImmutablePair;
 import it.unimi.dsi.fastutil.objects.*;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessagePacker;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.TrainSignaling.MovementAuthority;
 import org.mtr.core.generated.data.VehicleSchema;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+
+import static org.mtr.core.serializer.MessagePackReadChecks.expectArray;
 
 /**
  * A simulator vehicle. Each tick resolves signals, dispatch, dwell and driver input before
@@ -27,6 +32,8 @@ public class Vehicle extends VehicleSchema {
 	private long stoppingCooldown;
 	// Server-side path history. The same local position can have a different approach on the first lap.
 	private long completedLaps;
+	// The timetable may be regenerated while this train is still out.
+	Siding.@Nullable TimetableSlot assignedSlot;
 	private long deviation;
 	private double deviationSpeedAdjustment;
 	/**
@@ -69,6 +76,70 @@ public class Vehicle extends VehicleSchema {
 		super(fields, vehicleExtraData, simulator);
 		this.siding = siding;
 		this.simulator = simulator;
+	}
+
+	/** Only the historical on-route simple fleet lacks a speed adjustment and braking target. */
+	void initializeLegacySimpleTrainControls() {
+		deviationSpeedAdjustment = 1;
+		vehicleExtraData.setStoppingPoint(pathLayout.totalDistance());
+	}
+
+	// Extra controls belong to the stop-time fleet, never to network snapshots or ordinary saves.
+	void writeTrainState(MessagePacker out) throws IOException {
+		out.packArrayHeader(15);
+		out.packLong(completedLaps).packBoolean(vehicleExtraData.getDoorMultiplier() > 0).packLong(doorCooldown);
+		out.packLong(lastMovementMillis).packLong(deviation).packDouble(deviationSpeedAdjustment);
+		out.packDouble(vehicleExtraData.getStoppingPoint()).packDouble(vehicleExtraData.getSpeedTarget()).packInt(vehicleExtraData.getPowerLevel());
+		out.packDouble(vehicleExtraData.getTotalVehicleLength()).packDouble(vehicleExtraData.getAcceleration()).packDouble(vehicleExtraData.getDeceleration());
+		out.packBoolean(vehicleExtraData.getIsManualAllowed()).packDouble(vehicleExtraData.getRailLength());
+		out.packArrayHeader(vehicleExtraData.immutableVehicleCars.size());
+		for (final VehicleCar car : vehicleExtraData.immutableVehicleCars) {
+			out.packArrayHeader(4).packString(car.getVehicleId()).packDouble(car.getLength()).packDouble(car.getCouplingPadding1(false)).packDouble(car.getCouplingPadding2(false));
+		}
+	}
+
+	void readTrainState(MessageUnpacker in, long clockShift, boolean pathBased) throws IOException {
+		expectArray(in, 15);
+		completedLaps = in.unpackLong();
+		if (in.unpackBoolean()) vehicleExtraData.openDoors();
+		doorCooldown = in.unpackLong();
+		lastMovementMillis = Math.addExact(in.unpackLong(), clockShift);
+		if (getIsOnRoute() && (pathBased || vehicleExtraData.getIsManualAllowed())) {
+			sidingDepartureTime = Math.addExact(sidingDepartureTime, clockShift);
+		}
+		deviation = in.unpackLong();
+		deviationSpeedAdjustment = in.unpackDouble();
+		final double target = in.unpackDouble();
+		final double speedTarget = in.unpackDouble();
+		final int power = in.unpackInt();
+		if (completedLaps < 0 || completedLaps > Long.MAX_VALUE / (pathLayout.path().size() + 1L) - 2 ||
+				completedLaps > 0 && (pathLayout.repeatEndIndex() == 0 || railProgress < pathLayout.repeatStartDistance()) ||
+				doorCooldown < 0 || doorCooldown > DOOR_MOVE_TIME + DOOR_DELAY ||
+				!Double.isFinite(deviationSpeedAdjustment) || deviationSpeedAdjustment < 0 || !Double.isFinite(target) ||
+				!Double.isFinite(speedTarget) || power < -MAX_POWER_LEVEL - 1 || power > MAX_POWER_LEVEL ||
+				!Double.isFinite(speed) || !Double.isFinite(railProgress) ||
+				getIsOnRoute() && (railProgress > pathLayout.totalDistance() || nextStoppingIndexAto >= pathLayout.path().size() || nextStoppingIndexManual >= pathLayout.path().size())) {
+			throw new IOException("Invalid movement or door state for vehicle " + id);
+		}
+		if (in.unpackDouble() != vehicleExtraData.getTotalVehicleLength() || in.unpackDouble() != vehicleExtraData.getAcceleration() ||
+				in.unpackDouble() != vehicleExtraData.getDeceleration() || in.unpackBoolean() != vehicleExtraData.getIsManualAllowed() ||
+				in.unpackDouble() != vehicleExtraData.getRailLength()) throw new IOException("Changed train parameters for vehicle " + id);
+		expectArray(in, vehicleExtraData.immutableVehicleCars.size());
+		for (final VehicleCar car : vehicleExtraData.immutableVehicleCars) {
+			expectArray(in, 4);
+			if (!in.unpackString().equals(car.getVehicleId()) || in.unpackDouble() != car.getLength() ||
+					in.unpackDouble() != car.getCouplingPadding1(false) || in.unpackDouble() != car.getCouplingPadding2(false)) {
+				throw new IOException("Changed consist for vehicle " + id);
+			}
+		}
+		vehicleExtraData.setStoppingPoint(target);
+		vehicleExtraData.setSpeedTarget(speedTarget);
+		// No driver, PRE reservation or manual request survives a restart. Recheck on the first step.
+		vehicleExtraData.setPowerLevel(vehicleExtraData.getIsManualAllowed() ? Math.min(0, power) : power);
+	}
+
+	void rebindDeparture(int index) {
+		departureIndex = index;
 	}
 
 	/**
@@ -355,6 +426,7 @@ public class Vehicle extends VehicleSchema {
 	private void simulateInDepot(@Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
 		resetInDepot();
 		completedLaps = 0;
+		assignedSlot = null;
 		nextStoppingIndexAto = 0;
 		nextStoppingIndexManual = 0;
 		sidingDepartureTime = -1;
@@ -727,6 +799,14 @@ public class Vehicle extends VehicleSchema {
 	}
 
 	private void writeVehiclePositions(int currentIndex, Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions, boolean crossedSeam) {
+		writeVehiclePositions(currentIndex, vehiclePositions, crossedSeam, false);
+	}
+
+	void previewPositions(Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> positions) {
+		writeVehiclePositions(Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress), positions, false, true);
+	}
+
+	private void writeVehiclePositions(int currentIndex, Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>> vehiclePositions, boolean crossedSeam, boolean preview) {
 		final MovementAuthority authority = simulator.trainSignaling.authorityFor(this);
 		final @Nullable Position[] minMaxPositions = {null, null};
 		int index = currentIndex;
@@ -753,7 +833,7 @@ public class Vehicle extends VehicleSchema {
 			if (!transportMode.continuousMovement) {
 				// Dropping even a partial centimeter at a signal would move a follower's target past the real tail gap.
 				final TrainSignaling.RouteLockUse use = authority == null ? null : authority.sharedUseAt(ordinal);
-				final double tolerance = use == null ? 0.01 : 0;
+				final double tolerance = use == null && !preview ? 0.01 : 0;
 				final DoubleDoubleImmutablePair blockedBounds = getBlockedBounds(pathData, localHead - vehicleExtraData.getTotalVehicleLength(), localHead - tolerance);
 				if (blockedBounds.rightDouble() - blockedBounds.leftDouble() > tolerance) {
 					// Include index 0 so a vehicle that has just left the siding reserves its first segment.
@@ -763,7 +843,7 @@ public class Vehicle extends VehicleSchema {
 							newVehiclePosition.addSegment(blockedBounds.leftDouble(), blockedBounds.rightDouble(), id, use);
 							return newVehiclePosition;
 						}, Object2ObjectAVLTreeMap::new);
-						if (authority == null) {
+						if (authority == null && !preview) {
 							pathData.isSignalBlocked(id, Rail.BlockReservation.CURRENTLY_RESERVE);
 						}
 					}
@@ -777,7 +857,7 @@ public class Vehicle extends VehicleSchema {
 			} else index--;
 		}
 
-		if (siding != null) {
+		if (!preview && siding != null) {
 			if (siding.getArea() != null) {
 				// Snapshot this step before updating the platform info, rider list and manual status.
 				final boolean needsUpdate = vehicleExtraData.checkForUpdate() || crossedSeam;

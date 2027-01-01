@@ -16,6 +16,7 @@ import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
 
 import java.util.Collections;
+import java.util.Comparator;
 
 /**
  * A bundle of {@link Siding}s plus the platform-by-platform route they all serve.
@@ -33,6 +34,7 @@ public final class Depot extends DepotSchema implements Utilities {
 	@Nullable
 	private OnGenerationComplete onGenerationComplete;
 	private long repeatDepartures;
+	private boolean useSavedSidingOrder;
 
 	public final ObjectArrayList<Route> routes = new ObjectArrayList<>();
 	public final ObjectArraySet<Siding> savedRails = new ObjectArraySet<>();
@@ -79,6 +81,10 @@ public final class Depot extends DepotSchema implements Utilities {
 	public void init() {
 		writePathCache();
 		savedRails.forEach(Siding::init);
+		// A rename must not move a running departure to another siding on reload or first clock sync.
+		useSavedSidingOrder = !savedRails.isEmpty() && savedRails.stream().allMatch(s -> s.pendingRecovery != null &&
+				s.timetableSize == savedRails.size() && s.timetablePosition >= 0 && s.timetablePosition < savedRails.size()) &&
+				savedRails.stream().mapToInt(s -> s.timetablePosition).distinct().count() == savedRails.size();
 		generatePlatformDirectionsAndWriteDeparturesToSidings();
 	}
 
@@ -280,8 +286,17 @@ public final class Depot extends DepotSchema implements Utilities {
 
 		final ObjectArrayList<Siding> sidingsInDepot = new ObjectArrayList<>(savedRails);
 		if (!sidingsInDepot.isEmpty()) {
-			Collections.shuffle(sidingsInDepot);
-			Collections.sort(sidingsInDepot);
+			if (useSavedSidingOrder && sidingsInDepot.stream().allMatch(s -> s.timetableSize == sidingsInDepot.size())) {
+				sidingsInDepot.sort(Comparator.comparingInt(s -> s.timetablePosition));
+			} else {
+				useSavedSidingOrder = false;
+				Collections.shuffle(sidingsInDepot);
+				Collections.sort(sidingsInDepot);
+			}
+			for (int i = 0; i < sidingsInDepot.size(); i++) {
+				sidingsInDepot.get(i).timetablePosition = i;
+				sidingsInDepot.get(i).timetableSize = sidingsInDepot.size();
+			}
 			Collections.sort(departures);
 			sidingsInDepot.forEach(Siding::startGeneratingDepartures);
 			int sidingIndex = 0;
@@ -339,6 +354,7 @@ public final class Depot extends DepotSchema implements Utilities {
 	}
 
 	private void generateMainRoute(PathSignalConfiguration.Snapshot pathSignals, OnGenerationComplete newOnGenerationComplete) {
+		useSavedSidingOrder = false;
 		if (onGenerationComplete != null) {
 			onGenerationComplete.accept(true);
 		}
@@ -359,6 +375,10 @@ public final class Depot extends DepotSchema implements Utilities {
 				updateGenerationStatus(GeneratedStatus.TWO_PLATFORMS_REQUIRED, 0, 0, "At least two platforms are required for path generation");
 			}
 		}
+	}
+
+	boolean generatingPath() {
+		return !sidingPathFinders.isEmpty() || !generatingSidings.isEmpty();
 	}
 
 	private void updateGenerationStatus(GeneratedStatus lastGeneratedStatus, long lastGeneratedFailedStartId, long lastGeneratedFailedEndId, String message) {

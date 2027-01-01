@@ -14,6 +14,11 @@ public interface SerializedDataBaseWithId {
 	 */
 	String getHexId();
 
+	/** Stable on-disk row key. Network and simulation references keep their original identity. */
+	default String getStorageKey() {
+		return getHexId();
+	}
+
 	/**
 	 * @return whether this entity should be persisted; entities returning {@code false} are
 	 * dropped from the data set on the next save.

@@ -19,19 +19,24 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32C;
 import java.util.zip.CheckedOutputStream;
 
-/** Compare individual save groups, but always replace a complete entity file. */
+/** File-per-row I/O. Registered tables bind a separate instance and baseline to each tracked group. */
 @Log4j2
 public final class FileLoader<T extends SerializedDataBaseWithId> {
 
+	private static final Pattern ROW_KEY = Pattern.compile("[0-9A-F]+(?:-[0-9A-F]+)*");
+
 	public final String key;
-	private final ObjectSet<T> dataSet;
+	private final Collection<T> dataSet;
 	private final Path path;
 	private final Encoder<T> allSaved;
 	private final Encoder<T> tracked;
@@ -39,6 +44,34 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 	private final Frequency frequency;
 	private final Object2ObjectOpenHashMap<String, Baseline> baselines = new Object2ObjectOpenHashMap<>();
 
+	FileLoader(Collection<T> rows, Path directory, String key, Encoder<T> encoder) {
+		this.key = key;
+		dataSet = rows;
+		path = directory;
+		allSaved = encoder;
+		tracked = encoder;
+		trackedDeferred = null;
+		frequency = Frequency.ON_CHANGE;
+	}
+
+	void recordLoaded(String file, byte[] bytes) {
+		final var checksum = new CRC32C();
+		checksum.update(bytes);
+		baselines.put(file, new Baseline(checksum.getValue(), 0));
+	}
+
+	/** Forget obsolete plans at the next full save, including parents deleted before a crash. */
+	void trackOrphans() throws IOException {
+		for (final Path file : listFiles(path)) {
+			final String key = file.getFileName().toString();
+			if (ROW_KEY.matcher(key).matches() && path.resolve(fileName(key)).equals(file)) {
+				// A CRC32C can never equal -1. A row recreated before shutdown must be written.
+				baselines.putIfAbsent(fileName(key), new Baseline(-1, 0));
+			}
+		}
+	}
+
+	// Legacy single-file API for callers with embedded groups.
 	public FileLoader(ObjectSet<T> dataSet, Path rootPath, String key, boolean threaded, Decoder<T> decoder, Encoder<T> allSaved, Encoder<T> tracked) {
 		this(dataSet, rootPath, key, threaded, decoder, allSaved, tracked, null, Frequency.ON_CHANGE);
 	}
@@ -66,6 +99,10 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 	}
 
 	public IntIntImmutablePair save(boolean autoSave) {
+		return save(autoSave, error -> log.error("Could not save {}", key, error));
+	}
+
+	IntIntImmutablePair save(boolean autoSave, Consumer<IOException> failures) {
 		final ObjectOpenHashSet<String> deleted = new ObjectOpenHashSet<>(baselines.keySet());
 		int filesWritten = 0;
 		int filesDeleted = 0;
@@ -73,7 +110,13 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 			if (!value.isValid()) {
 				continue;
 			}
-			final String file = fileName(value.getHexId());
+			final String file;
+			try {
+				file = fileName(value.getStorageKey());
+			} catch (IllegalArgumentException e) {
+				failures.accept(new IOException("Invalid key in " + path + " for " + value.getHexId(), e));
+				continue;
+			}
 			deleted.remove(file);
 			try {
 				final Baseline previous = baselines.get(file);
@@ -90,7 +133,7 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 					filesWritten++;
 				}
 			} catch (Exception e) {
-				log.error("Failed to save {}", path.resolve(file), e);
+				failures.accept(new IOException("Failed to save " + path.resolve(file), e));
 			}
 		}
 
@@ -101,13 +144,16 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 				}
 				baselines.remove(file);
 			} catch (IOException e) {
-				log.error("Failed to delete {}", path.resolve(file), e);
+				failures.accept(new IOException("Failed to delete " + path.resolve(file), e));
 			}
 		}
 		return new IntIntImmutablePair(filesWritten, filesDeleted);
 	}
 
 	public static String fileName(String id) {
+		if (id.isEmpty() || id.indexOf('/') >= 0 || id.indexOf((char) 92) >= 0 || id.indexOf(':') >= 0 || id.indexOf('.') >= 0) {
+			throw new IllegalArgumentException("Invalid row key " + id);
+		}
 		return id.substring(Math.max(0, id.length() - 2)) + "/" + id;
 	}
 
@@ -158,30 +204,42 @@ public final class FileLoader<T extends SerializedDataBaseWithId> {
 		}
 	}
 
-	/** Preserve encounter order even with concurrent reads. */
 	private static <T> void readFiles(Path path, boolean threaded, Decoder<T> decoder, BiConsumer<String, T> accept) {
+		try {
+			readInOrder(path, threaded, file -> readFile(file, decoder), accept, false);
+		} catch (IOException e) {
+			log.error("Failed to load {}", path, e);
+		}
+	}
+
+	@FunctionalInterface
+	interface RowReader<T> {
+		T read(Path file) throws IOException;
+	}
+
+	/** Workers decode independently. Only the owner thread installs records, in discovery order. */
+	static <T> void readInOrder(Path path, boolean threaded, RowReader<T> reader, BiConsumer<String, T> accept, boolean strict) throws IOException {
 		try (final var executor = threaded ? Executors.newVirtualThreadPerTaskExecutor() : null) {
 			final var files = listFiles(path);
 			final var futures = new ArrayList<Future<T>>();
 			if (executor != null) {
 				for (final Path file : files) {
-					futures.add(executor.submit(() -> readFile(file, decoder)));
+					futures.add(executor.submit(() -> reader.read(file)));
 				}
 			}
 			for (int i = 0; i < files.size(); i++) {
 				final Path file = files.get(i);
 				try {
-					final T value = executor == null ? readFile(file, decoder) : futures.get(i).get();
+					final T value = executor == null ? reader.read(file) : futures.get(i).get();
 					accept.accept(file.getParent().getFileName() + "/" + file.getFileName(), value);
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
-					return;
+					throw new IOException("Interrupted while loading " + file, e);
 				} catch (Exception e) {
+					if (strict) throw new IOException("Failed to read " + file + ": " + e.getMessage(), e);
 					log.error("Failed to read {}", file, e);
 				}
 			}
-		} catch (IOException e) {
-			log.error("Failed to list {}", path, e);
 		}
 	}
 

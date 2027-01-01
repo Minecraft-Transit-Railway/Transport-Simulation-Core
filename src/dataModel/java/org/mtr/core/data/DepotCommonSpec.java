@@ -6,6 +6,8 @@ import org.mtr.core.generator.javadsl.GenerateRequestDto;
 import org.mtr.core.generator.javadsl.JavaExtends;
 import org.mtr.core.generator.javadsl.NoC2S;
 import org.mtr.core.generator.javadsl.Range;
+import org.mtr.core.generator.javadsl.Save;
+import org.mtr.core.generator.javadsl.SavePolicy;
 import org.mtr.core.generator.javadsl.Size;
 
 @Generate
@@ -15,15 +17,15 @@ public class DepotCommonSpec extends AreaBaseSpec {
 
 	LongArrayList routeIds;
 
-	@NoC2S @Range(min = 0) long lastGeneratedMillis;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S @Range(min = 0) long lastGeneratedMillis;
 
-	@NoC2S DepotCommon.GeneratedStatus lastGeneratedStatus;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S DepotCommon.GeneratedStatus lastGeneratedStatus;
 
-	@NoC2S long lastGeneratedFailedStartId;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S long lastGeneratedFailedStartId;
 
-	@NoC2S long lastGeneratedFailedEndId;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S long lastGeneratedFailedEndId;
 
-	@NoC2S long lastGeneratedFailedSidingCount;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S long lastGeneratedFailedSidingCount;
 
 	boolean useRealTime;
 

@@ -144,6 +144,96 @@ final class DepotSignalRefreshTest {
 		return vehicles.getFirst();
 	}
 
+	private void startTwoScheduledTrains() {
+		registerAreasAndRoute();
+		first.setName("1");
+		second.setName("2");
+		depot.getRealTimeDepartures().add(1050);
+		depot.getRealTimeDepartures().add(11100);
+		((Data) simulator).setCurrentMillis(0);
+		requestRefresh();
+		finishMainRoute();
+		finish(first);
+		finish(second);
+		for (int i = 0; i < 115; i++) tickSimulator(simulator, 100);
+		assertTrue(onlyTrain(first).getIsOnRoute());
+		assertFalse(onlyTrain(second).getIsOnRoute());
+		assertNotNull(second.waitingDeparture);
+	}
+
+	@Test
+	void shutdownRestoresDoorsWaitingSlotAndOrderDespiteUnpublishedEdits() {
+		startTwoScheduledTrains();
+		final Vehicle leader = onlyTrain(first);
+		for (int i = 0; i < 160 && leader.getVehicleExtraData().getDoorMultiplier() < 0; i++) tickSimulator(simulator, 100);
+		assertTrue(leader.getVehicleExtraData().getDoorMultiplier() > 0);
+		for (int i = 0; i < 70 && leader.getVehicleExtraData().getDoorMultiplier() > 0; i++) tickSimulator(simulator, 100);
+		assertTrue(leader.getVehicleExtraData().getDoorMultiplier() < 0);
+		assertTrue(readVehicleNumber(leader, "doorCooldown") > 0);
+		first.setName("3");
+		simulator.pathSignals.clear();
+		depot.setUsePathBasedSignaling(false);
+		simulator.stop();
+
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		final Siding a = copy.sidingIdMap.get(first.getId()), b = copy.sidingIdMap.get(second.getId());
+		assertTrue(copy.pathSignals.signals().isEmpty());
+		assertFalse(a.getArea().getUsePathBasedSignaling());
+		assertSharedSection(a.getSignalingPlan(), true);
+		final Vehicle restored = onlyTrain(a);
+		assertEquals(leader.getId(), restored.getId());
+		assertEquals(simulator.getCurrentMillis() - second.waitingDeparture.scheduledMillis(), copy.getCurrentMillis() - b.waitingDeparture.scheduledMillis());
+		assertEquals(readVehicleNumber(leader, "doorCooldown"), readVehicleNumber(restored, "doorCooldown"));
+		copy.setGameTime(0, 1200000, true);
+		assertEquals(1050, a.timetableOffset(0));
+		assertEquals(11100, b.timetableOffset(0));
+		for (int i = 0; i < 160; i++) {
+			assertEquals(leader.headPosition(), restored.headPosition(), 1E-7);
+			assertEquals(onlyTrain(second).headPosition(), onlyTrain(b).headPosition(), 1E-7);
+			assertEquals(simulator.trainSignaling.authorityFor(leader).grantedThrough(), copy.trainSignaling.authorityFor(restored).grantedThrough());
+			tickSimulator(simulator, 100);
+			tickSimulator(copy, 100);
+		}
+		assertTrue(onlyTrain(b).getIsOnRoute());
+	}
+
+	@Test
+	void aRunningTrainRebindsByItsOriginalSlotWhenEarlierTripsWereInserted() {
+		startTwoScheduledTrains();
+		first.setUnlimitedVehicles(true);
+		second.setUnlimitedVehicles(true);
+		depot.getRealTimeDepartures().add(100);
+		depot.getRealTimeDepartures().add(200);
+		depot.generatePlatformDirectionsAndWriteDeparturesToSidings();
+		assertEquals(0, onlyTrain(first).getDepartureIndex());
+		assertEquals(100, first.timetableOffset(0));
+		simulator.stop();
+
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		final Siding restored = copy.sidingIdMap.get(first.getId());
+		final Vehicle train = onlyTrain(restored);
+		assertEquals(1, train.getDepartureIndex());
+		assertEquals(1050, restored.timetableOffset(1));
+		assertNotNull(copy.trainSignaling.authorityFor(train));
+		final Siding waiting = copy.sidingIdMap.get(second.getId());
+		assertEquals(1, waiting.waitingDeparture.departureIndex());
+		assertEquals(11100, waiting.waitingDeparture.timetableOffset());
+	}
+
+	@Test
+	void aChangedConsistDropsEveryTrainOfThatDepotButLeavesItsPublishedPlan() {
+		startTwoScheduledTrains();
+		second.setVehicleCars(ObjectArrayList.of(new VehicleCar("short", 10, 2, 100, 0, 0, 0, 0)));
+		simulator.stop();
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		assertFalse(copy.trainSignaling.hasActiveRuns());
+		for (final Siding siding : copy.sidings) {
+			assertSharedSection(siding.getSignalingPlan(), true);
+			assertNull(siding.waitingDeparture);
+			siding.iterateVehicles(vehicle -> fail("Another train from the changed depot survived"));
+		}
+	}
+
 	@Test
 	void instantDeployLeavesSimpleTrainsUntouched() {
 		assertInstantDeployIgnored(false);

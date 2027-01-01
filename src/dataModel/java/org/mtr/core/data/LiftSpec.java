@@ -4,6 +4,8 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.JavaExtends;
 import org.mtr.core.generator.javadsl.Range;
+import org.mtr.core.generator.javadsl.Save;
+import org.mtr.core.generator.javadsl.SavePolicy;
 import org.mtr.core.generator.javadsl.SavedEntity;
 import org.mtr.core.tool.Angle;
 
@@ -30,15 +32,15 @@ public class LiftSpec extends NameColorDataBaseSpec {
 
 	Angle angle;
 
-	@Range(min = 0) double railProgress;
+	@Save(SavePolicy.ALWAYS_DEFERRED) @Range(min = 0) double railProgress;
 
-	@Range(min = 0) double speed;
+	@Save(SavePolicy.ALWAYS_DEFERRED) @Range(min = 0) double speed;
 
-	@Range(min = 0) long stoppingCoolDown;
+	@Save(SavePolicy.ALWAYS_DEFERRED) @Range(min = 0) long stoppingCoolDown;
 
 	ObjectArrayList<LiftFloor> floors;
 
-	ObjectArrayList<LiftInstruction> instructions;
+	@Save(SavePolicy.ALWAYS_DEFERRED) ObjectArrayList<LiftInstruction> instructions;
 
-	ObjectArrayList<VehicleRidingEntity> ridingEntities;
+	@Save(SavePolicy.ALWAYS_DEFERRED) ObjectArrayList<VehicleRidingEntity> ridingEntities;
 }

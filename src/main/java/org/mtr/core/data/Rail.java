@@ -43,6 +43,7 @@ import java.util.function.BiConsumer;
  */
 public final class Rail extends RailSchema {
 
+	private @Nullable String storageKey;
 	private long manualBlockCooldown;
 	private @Nullable ConflictResource pathTrack;
 	private @Nullable Long2ObjectOpenHashMap<ConflictResource> pathColorGroups;
@@ -63,6 +64,20 @@ public final class Rail extends RailSchema {
 	private final boolean reversePositions;
 
 	private static final int MANUAL_BLOCK_DURATION = 1000;
+	private static final java.util.HexFormat STORAGE_HEX = java.util.HexFormat.of().withUpperCase();
+
+	@Override
+	public String getStorageKey() {
+		if (storageKey == null) storageKey = storageKey(position1, position2);
+		return storageKey;
+	}
+
+	/** Preserve the existing endpoint order. Comparing packed longs would reorder negative Y or Z. */
+	public static String storageKey(Position first, Position second) {
+		final boolean reverse = first.compareTo(second) > 0;
+		return STORAGE_HEX.toHexDigits((reverse ? second : first).toRailNodeKey()) + "-" +
+				STORAGE_HEX.toHexDigits((reverse ? first : second).toRailNodeKey());
+	}
 
 	{
 		// Older lists may contain the same connection several times.

@@ -94,7 +94,7 @@ public class DepotSpec extends DepotCommonSpec {
 | 注解                                            | 作用                                                         |
 | ----------------------------------------------- | ------------------------------------------------------------ |
 | `@JavaExtends`、`@JavaImplements`、`@JavaClass` | 需要手写指定生成类的父类、额外接口，或者业务类不是默认名称时使用。推荐传 `.class`（如 `@JavaExtends(DepotCommon.class)`、`@JavaImplements({A.class, B.class})`），也支持 `name = "..."` 或 `names = {...}`。 |
-| `@Save(SavePolicy.…)`                           | 决定字段什么时候需要检查变化并保存。 `TRACKED`：在自动保存和停服时，如果 Dirty 则保存；如果用 `TRACKED_DEFERRED`：只在停服时，如果 Dirty 则保存； `ALWAYS_DEFERRED`：只在停服时，总是保存；`ALWAYS` ：在自动保存和停服时，总是保存。<br />注：目前仍是一个实体一份文件；未来计划让不同组字段可以分开保存。 |
+| `@Save(SavePolicy.…)`                           | 决定字段的保存时机。40002 将根实体按策略分组。自动保存和停服时检查 `TRACKED` 配置，按行保存变化。仅在停服时检查 `TRACKED_DEFERRED`，按行保存到 `tracked_deferred/`。停服时将 `ALWAYS_DEFERRED` 按命名空间整份写到 `simulation_state/<namespace>`，包括空状态。`ALWAYS` 预留。 |
 | `@CustomEncode`                                 | 业务类里不想直接保存这个字段，而是自己维护另一套结构时使用（比如 [SidingSpec](../src/dataModel/java/org/mtr/core/data/SidingSpec.java) 运行时维护车辆 Map，但是要保存成一个列表）。Schema 不生成该字段，改为要求业务类实现 `encode<FieldName>(MessagePacker)`。<br />注：模型同时启用 `@GenerateRequestDto` 时，这种字段必须再加 `@NoC2S`，因为无法自动给它生成相应 encoder。 |
 | `@UseFields`                                    | 读取时不想马上把嵌套对象构造成业务类，只想先拿着它的 `Fields` 数据对象时使用，例如 `ObjectArrayList<@UseFields Vehicle>`。 |
 | `@ManualDecodeConstruction`                     | 对象构造还依赖业务条件、没法在解码时直接 `new` 出来时使用。生成器只提供 `XxxSchema.Fields` 解码入口，何时构造由业务代码决定。 |

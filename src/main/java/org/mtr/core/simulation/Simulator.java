@@ -1,6 +1,5 @@
 package org.mtr.core.simulation;
 
-import it.unimi.dsi.fastutil.ints.IntIntImmutablePair;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.*;
@@ -9,16 +8,14 @@ import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.*;
 import org.mtr.core.directions.DirectionsFinder;
-import org.mtr.core.serializer.SerializedDataBaseWithId;
 import org.mtr.core.servlet.MessageQueue;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
 import org.mtr.core.tool.Utilities;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -31,8 +28,7 @@ import java.util.function.Predicate;
  * cross-thread work (HTTP servlets, embedding mod callbacks) must be marshalled through
  * {@link #run(Runnable)} so it executes on the simulator's own thread.</p>
  *
- * <p>Persistence is delegated to {@link FileLoader} — one per top-level entity type. Saves are
- * incremental. Shutdown also considers deferred changes.</p>
+ * <p>Automatic saves inspect only configuration. Shutdown also saves plans and runtime data.
  */
 @Log4j2
 public class Simulator extends Data implements Utilities {
@@ -94,7 +90,7 @@ public class Simulator extends Data implements Utilities {
 	}
 
 	private long lastMillis;
-	private boolean autoSave = false;
+	private final AtomicBoolean saveRequested = new AtomicBoolean();
 	private long gameMillis;
 	/**
 	 * Real-time milliseconds per in-game day or {@code 0} if unknown / paused; default = 20 in-game minutes ≈ Minecraft's vanilla rate.
@@ -126,18 +122,7 @@ public class Simulator extends Data implements Utilities {
 	 */
 	public final DirectionsFinder directionsFinder = new DirectionsFinder(this);
 
-	private final FileLoader<Station> fileLoaderStations;
-	private final FileLoader<Platform> fileLoaderPlatforms;
-	private final FileLoader<Siding> fileLoaderSidings;
-	private final FileLoader<Route> fileLoaderRoutes;
-	private final FileLoader<Depot> fileLoaderDepots;
-	private final FileLoader<Lift> fileLoaderLifts;
-	private final FileLoader<Rail> fileLoaderRails;
-	private final FileLoader<Home> fileLoaderHomes;
-	private final FileLoader<Landmark> fileLoaderLandmarks;
-	private final FileLoader<Settings> fileLoaderSettings;
-	private final PathSignalStorage pathSignalStorage;
-	private final Consumer<Settings> writeSettings;
+	private final DimensionStorage storage;
 	private final MessageQueue<Runnable> queuedRuns = new MessageQueue<>();
 	private final ObjectImmutableList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> vehiclePositions;
 	private final Object2LongOpenHashMap<UUID> ridingVehicleIds = new Object2LongOpenHashMap<>();
@@ -170,54 +155,38 @@ public class Simulator extends Data implements Utilities {
 	 * @param threadedFileLoading if {@code true}, fan file reads out across a thread pool
 	 */
 	public Simulator(String dimension, String[] dimensions, Path rootPath, boolean threadedFileLoading) {
-		this(SaveDataMigration.prepareDimension(rootPath, dimension), dimension, dimensions, threadedFileLoading);
+		this(dimension, dimensions, rootPath, threadedFileLoading, new StorageRegistry());
+	}
+
+	public Simulator(String dimension, String[] dimensions, Path rootPath, boolean threadedFileLoading, StorageRegistry registry) {
+		this(SaveDataMigration.prepareDimension(registry, rootPath, dimension), dimension, dimensions, threadedFileLoading, registry);
 	}
 
 	/** Complete preflight and migration for the whole world before creating the first simulator. */
 	public static ObjectImmutableList<Simulator> loadAll(Path rootPath, String[] dimensions, boolean threadedFileLoading) {
-		SaveDataMigration.prepare(rootPath, dimensions);
+		return loadAll(rootPath, dimensions, threadedFileLoading, new StorageRegistry());
+	}
+
+	public static ObjectImmutableList<Simulator> loadAll(Path rootPath, String[] dimensions, boolean threadedFileLoading, StorageRegistry registry) {
+		SaveDataMigration.prepare(registry, rootPath, dimensions);
 		final ObjectArrayList<Simulator> simulators = new ObjectArrayList<>();
 		for (final String dimension : dimensions) {
-			simulators.add(new Simulator(rootPath.resolve(dimension), dimension, dimensions, threadedFileLoading));
+			simulators.add(new Simulator(rootPath.resolve(dimension), dimension, dimensions, threadedFileLoading, registry));
 		}
 		return new ObjectImmutableList<>(simulators);
 	}
 
-	private Simulator(Path savePath, String dimension, String[] dimensions, boolean threadedFileLoading) {
+	private Simulator(Path savePath, String dimension, String[] dimensions, boolean threadedFileLoading, StorageRegistry registry) {
 		this.dimension = dimension;
 		this.dimensions = dimensions;
-
-		// Load directed signals before depot initialization compiles siding plans.
-		pathSignalStorage = new PathSignalStorage(savePath, pathSignals);
-
-		// Load data
-		final ObjectLongImmutablePair<FileLoaderHolder> fileLoaderHolderAndDuration = Utilities.measureDuration(() ->
-			new FileLoaderHolder(
-				new FileLoader<>(stations, savePath, "stations", threadedFileLoading, in -> Station.decodeAllSaved(in, this), Station::encodeAllSaved, Station::encodeTracked),
-				new FileLoader<>(platforms, savePath, "platforms", threadedFileLoading, in -> Platform.decodeAllSaved(in, this), Platform::encodeAllSaved, Platform::encodeTracked),
-				new FileLoader<>(sidings, savePath, "sidings", threadedFileLoading, in -> Siding.decodeAllSaved(in, this), Siding::encodeAllSaved, Siding::encodeTracked, Siding::encodeTrackedDeferred, FileLoader.Frequency.ALWAYS_DEFERRED),
-				new FileLoader<>(routes, savePath, "routes", threadedFileLoading, in -> Route.decodeAllSaved(in, this), Route::encodeAllSaved, Route::encodeTracked),
-				new FileLoader<>(depots, savePath, "depots", threadedFileLoading, in -> Depot.decodeAllSaved(in, this), Depot::encodeAllSaved, Depot::encodeTracked, Depot::encodeTrackedDeferred, FileLoader.Frequency.ON_CHANGE),
-				new FileLoader<>(lifts, savePath, "lifts", threadedFileLoading, in -> Lift.decodeAllSaved(in, this), Lift::encodeAllSaved, Lift::encodeTracked),
-				new FileLoader<>(rails, savePath, "rails", threadedFileLoading, Rail::decodeAllSaved, Rail::encodeAllSaved, Rail::encodeTracked),
-				new FileLoader<>(homes, savePath, "homes", threadedFileLoading, in -> Home.decodeAllSaved(in, this), Home::encodeAllSaved, Home::encodeTracked),
-				new FileLoader<>(landmarks, savePath, "landmarks", threadedFileLoading, in -> new Landmark(Landmark.Fields.decodeAllSaved(in), this), Landmark::encodeAllSaved, Landmark::encodeTracked)
-			)
-		);
-		fileLoaderStations = fileLoaderHolderAndDuration.left().fileLoaderStations;
-		fileLoaderPlatforms = fileLoaderHolderAndDuration.left().fileLoaderPlatforms;
-		fileLoaderSidings = fileLoaderHolderAndDuration.left().fileLoaderSidings;
-		fileLoaderRoutes = fileLoaderHolderAndDuration.left().fileLoaderRoutes;
-		fileLoaderDepots = fileLoaderHolderAndDuration.left().fileLoaderDepots;
-		fileLoaderLifts = fileLoaderHolderAndDuration.left().fileLoaderLifts;
-		fileLoaderRails = fileLoaderHolderAndDuration.left().fileLoaderRails;
-		fileLoaderHomes = fileLoaderHolderAndDuration.left().fileLoaderHomes;
-		fileLoaderLandmarks = fileLoaderHolderAndDuration.left().fileLoaderLandmarks;
-		log.info("Data loading complete for {} in {} second(s)", dimension, (float) fileLoaderHolderAndDuration.rightLong() / MILLIS_PER_SECOND);
+		setCurrentMillis(System.currentTimeMillis());
+		storage = new DimensionStorage(savePath, this, registry, threadedFileLoading);
 
 		// Initialize cache
 		sync();
+		storage.discardInvalidFleets(this);
 		depots.forEach(Depot::init);
+		TrainSimulationState.restore(this);
 
 		final ObjectArrayList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> tempVehiclePositions = new ObjectArrayList<>();
 		for (int i = 0; i < TransportMode.values().length; i++) {
@@ -229,17 +198,18 @@ public class Simulator extends Data implements Utilities {
 		vehiclePositions = new ObjectImmutableList<>(tempVehiclePositions);
 		sidings.forEach(siding -> siding.initVehiclePositions(vehiclePositions.get(siding.getTransportModeOrdinal()).get(1)));
 		homes.forEach(Home::writeVehicleCache);
+	}
 
-		// Load settings
-		final ObjectArraySet<Settings> settings = new ObjectArraySet<>();
-		fileLoaderSettings = new FileLoader<>(settings, savePath, "settings", threadedFileLoading, Settings::decodeAllSaved, Settings::encodeAllSaved, Settings::encodeTracked);
-		writeSettings = newSettings -> {
-			settings.clear();
-			settings.add(newSettings);
-		};
+	Settings captureClock() {
+		return new Settings(getCurrentMillis(), gameMillis, gameMillisPerDay, isTimeMoving, lastSetGameMillisMidnight);
+	}
 
-		// Set the last simulated millis
-		setCurrentMillis(Utilities.getElement(new ObjectArrayList<>(settings), 0, new Settings(0)).getLastSimulationMillis());
+	void restoreClock(Settings clock) {
+		setCurrentMillis(clock.getLastSimulationMillis());
+		gameMillis = clock.getGameMillis();
+		gameMillisPerDay = clock.getGameMillisPerDay();
+		isTimeMoving = clock.isTimeMoving();
+		lastSetGameMillisMidnight = clock.getLastSetGameMillisMidnight(getCurrentMillis());
 	}
 
 	/**
@@ -269,17 +239,17 @@ public class Simulator extends Data implements Utilities {
 	}
 
 	/**
-	 * Schedule an automatic save on the next tick. Returns immediately.
+	 * Schedule an automatic configuration save on the next tick. Returns immediately.
 	 */
 	public void save() {
-		autoSave = true;
+		saveRequested.set(true);
 	}
 
 	/**
 	 * Include deferred changes in the final save.
 	 */
 	public void stop() {
-		save(false);
+		storage.save(false);
 	}
 
 	/**
@@ -572,9 +542,8 @@ public class Simulator extends Data implements Utilities {
 		simulateSidingVehicles(millisElapsed, sidings);
 		clients.forEach(client -> client.sendUpdates(this));
 
-		if (autoSave) {
-			save(true);
-			autoSave = false;
+		if (saveRequested.getAndSet(false)) {
+			storage.save(true);
 		}
 
 		lifts.forEach(lift -> lift.tick(millisElapsed));
@@ -589,66 +558,5 @@ public class Simulator extends Data implements Utilities {
 
 		// Process messages
 		messageQueueC2S.process(queueObject -> queueObject.runCallback(OperationProcessor.process(queueObject.key, queueObject.data, this)));
-	}
-
-	private void save(boolean autoSave) {
-		// Save all data
-		final ObjectLongImmutablePair<Boolean> changedAndDuration = Utilities.measureDuration(() -> {
-			final boolean changed1 = save(fileLoaderStations, autoSave);
-			final boolean changed2 = save(fileLoaderPlatforms, autoSave);
-			final boolean changed3 = save(fileLoaderSidings, autoSave);
-			final boolean changed4 = save(fileLoaderRoutes, autoSave);
-			final boolean changed5 = save(fileLoaderDepots, autoSave);
-			final boolean changed6 = save(fileLoaderLifts, autoSave);
-			final boolean changed7 = save(fileLoaderRails, autoSave);
-			final boolean changed8 = save(fileLoaderHomes, autoSave);
-			final boolean changed9 = save(fileLoaderLandmarks, autoSave);
-			return changed1 || changed2 || changed3 || changed4 || changed5 || changed6 || changed7 || changed8 || changed9;
-		});
-		if (changedAndDuration.left() || !autoSave) {
-			log.info("Save complete for {} in {} second(s)", dimension, (float) changedAndDuration.rightLong() / MILLIS_PER_SECOND);
-		}
-
-		// Save settings
-		writeSettings.accept(new Settings(getCurrentMillis()));
-		if (autoSave) {
-			fileLoaderSettings.save(false);
-		} else {
-			save(fileLoaderSettings, false);
-		}
-
-		try {
-			pathSignalStorage.save(pathSignals);
-		} catch (IOException e) {
-			// Keep the last successful baseline so a later save can retry.
-			if (!autoSave) throw new UncheckedIOException("Cannot save path signals for " + dimension, e);
-			log.error("Cannot save path signals for {}", dimension, e);
-		}
-	}
-
-	private <T extends SerializedDataBaseWithId> boolean save(FileLoader<T> fileLoader, boolean autoSave) {
-		final IntIntImmutablePair saveCounts = fileLoader.save(autoSave);
-		final int changedCount = saveCounts.leftInt();
-		if (changedCount > 0) {
-			log.info("- Changed {}: {}", fileLoader.key, changedCount);
-		}
-		final int deletedCount = saveCounts.rightInt();
-		if (deletedCount > 0) {
-			log.info("- Deleted {}: {}", fileLoader.key, deletedCount);
-		}
-		return changedCount > 0 || deletedCount > 0;
-	}
-
-	private record FileLoaderHolder(
-		FileLoader<Station> fileLoaderStations,
-		FileLoader<Platform> fileLoaderPlatforms,
-		FileLoader<Siding> fileLoaderSidings,
-		FileLoader<Route> fileLoaderRoutes,
-		FileLoader<Depot> fileLoaderDepots,
-		FileLoader<Lift> fileLoaderLifts,
-		FileLoader<Rail> fileLoaderRails,
-		FileLoader<Home> fileLoaderHomes,
-		FileLoader<Landmark> fileLoaderLandmarks
-	) {
 	}
 }

@@ -109,6 +109,18 @@ public record Position(long x, long y, long z) implements Comparable<Position> {
 		return new Position(Math.max(position1.x, position2.x), Math.max(position1.y, position2.y), Math.max(position1.z, position2.z));
 	}
 
+	/** TSC rail storage only. Signed X26/Y12/Z26, with Z in the file bucket bits. */
+	public long toRailNodeKey() {
+		if (x < -(1L << 25) || x >= 1L << 25 || y < -2048 || y >= 2048 || z < -(1L << 25) || z >= 1L << 25) {
+			throw new IllegalArgumentException("Position outside the rail node key range: " + this);
+		}
+		return (x << 38) | ((y & 0xFFFL) << 26) | (z & 0x3FFFFFFL);
+	}
+
+	public static Position fromRailNodeKey(long key) {
+		return new Position(key >> 38, key << 26 >> 52, key << 38 >> 38);
+	}
+
 	@Override
 	public int hashCode() {
 		return (int) (((x & X_HASH_MASK) << X_HASH_SHIFT) + ((y & Y_HASH_MASK) << Y_HASH_SHIFT) + (z & Z_HASH_MASK));

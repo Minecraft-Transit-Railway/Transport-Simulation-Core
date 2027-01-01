@@ -4,8 +4,12 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import org.mtr.core.simulation.Simulator;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /** A read-only snapshot of real signals before selecting special route endpoints. */
-record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectImmutableList<SignalPassage> signalPassages, RouteSequence routes) {
+record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectImmutableList<SignalPassage> signalPassages, RouteSequence routes,
+                           PathSignalConfiguration.Snapshot publishedSignals) {
 
 	enum Status {SIMPLE, PATH_BASED, INVALID_RAIL, NO_MAIN_ROUTE_SIGNAL, NO_REPEAT_BOUNDARY}
 
@@ -19,6 +23,9 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 	static SidingSignalingPlan compile(Simulator simulator, VehiclePathLayout vehiclePath, PathSignalConfiguration.Snapshot pathSignals,
 	                                  int firstMainRailIndex, int mainRouteEndIndex) {
 		final ObjectArrayList<SignalPassage> passages = new ObjectArrayList<>();
+		// Save the raw entrance switches, including a real signal at the depot or after reversal.
+		// A later edit can change the global map without changing this published path.
+		final Map<SignalLocation, Boolean> encountered = new LinkedHashMap<>();
 		boolean hasMainRouteSignal = false;
 		boolean hasRepeatBoundary = false;
 		for (int i = 0; i < vehiclePath.physicalRailCount(); i++) {
@@ -31,13 +38,20 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 			if (rail == null || rail.getTransportMode() != TransportMode.TRAIN || rail.getSpeedLimitMetersPerMillisecond(start) <= 0 ||
 					!rail.railMath.isValid() || incoming.getEndDistance() <= incoming.getStartDistance() ||
 					outgoing != null && !end.equals(outgoing.reversePositions ? outgoing.getOrderedPosition2() : outgoing.getOrderedPosition1())) {
-				return new SidingSignalingPlan(vehiclePath, Status.INVALID_RAIL, ObjectImmutableList.of(), null);
+				return new SidingSignalingPlan(vehiclePath, Status.INVALID_RAIL, ObjectImmutableList.of(), null, PathSignalConfiguration.Snapshot.SIMPLE);
 			}
 
 			if (!pathSignals.usePathBasedSignaling()) continue;
+			if (i == 0 || incoming.isOppositeRail(vehiclePath.path().get(i - 1)) ||
+					i == vehiclePath.repeatStartIndex() && vehiclePath.repeatEndIndex() > 0 && incoming.isOppositeRail(vehiclePath.path().get(vehiclePath.repeatEndIndex() - 1))) {
+				final SignalLocation entrance = new SignalLocation(start, rail.getStartAngle(start));
+				final Boolean follows = pathSignals.followingBySignal().get(entrance);
+				if (follows != null) encountered.put(entrance, follows);
+			}
 			final SignalLocation signal = new SignalLocation(end, rail.getStartAngle(end).getOpposite());
 			final boolean hasSignal = pathSignals.followingBySignal().containsKey(signal);
 			if (hasSignal) {
+				encountered.put(signal, pathSignals.followingBySignal().get(signal));
 				passages.add(new SignalPassage(i, signal));
 				if (i >= firstMainRailIndex && i < mainRouteEndIndex) hasMainRouteSignal = true;
 			}
@@ -51,6 +65,7 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 		else if (!hasMainRouteSignal) status = Status.NO_MAIN_ROUTE_SIGNAL;
 		else status = Status.PATH_BASED;
 		return new SidingSignalingPlan(vehiclePath, status, new ObjectImmutableList<>(passages),
-				status == Status.PATH_BASED ? RouteSequence.compile(simulator, vehiclePath, pathSignals.followingBySignal()) : null);
+				status == Status.PATH_BASED ? RouteSequence.compile(simulator, vehiclePath, pathSignals.followingBySignal()) : null,
+				new PathSignalConfiguration.Snapshot(pathSignals.usePathBasedSignaling(), java.util.Collections.unmodifiableMap(encountered)));
 	}
 }

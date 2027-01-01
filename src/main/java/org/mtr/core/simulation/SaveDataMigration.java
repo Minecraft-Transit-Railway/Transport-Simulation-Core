@@ -22,7 +22,7 @@ import java.util.Map;
 final class SaveDataMigration {
 
 	private static final int MANIFEST_SCHEMA_VERSION = 1;
-	private static final int TSC_SCHEMA_VERSION = 40001;
+	private static final int LEGACY_VERSION = 40001;
 	private static final String SCHEMA_VERSION = "schemaVersion";
 	private static final String NAMESPACES = "namespaces";
 	private static final String TSC_NAMESPACE_KEY = "mtr";
@@ -30,41 +30,75 @@ final class SaveDataMigration {
 	private SaveDataMigration() {
 	}
 
-	static Path prepareDimension(Path root, String dimension) {
-		prepare(root, dimension);
+	static Path prepareDimension(StorageRegistry registry, Path root, String dimension) {
+		prepare(registry, root, dimension);
 		return root.resolve(dimension);
 	}
 
-	static void prepare(Path root, String... dimensions) {
-		final Map<Path, JsonObject> pending = new LinkedHashMap<>();
-		// Check every version before changing even the first dimension.
+	static void prepare(StorageRegistry registry, Path root, String... dimensions) {
+		final var registered = registry.freeze();
+		final Map<Path, JsonObject> manifests = new LinkedHashMap<>();
+		// Preflight every installed namespace of every dimension before the first write.
 		for (final String dimension : dimensions) {
 			final Path file = root.resolve(dimension).resolve("manifest.json");
 			try {
 				final JsonObject manifest = read(file);
-				final int version = version(manifest.getAsJsonObject(NAMESPACES).getAsJsonObject(TSC_NAMESPACE_KEY), TSC_NAMESPACE_KEY, TSC_SCHEMA_VERSION);
-				if (version == 0) {
-					pending.put(file, manifest);
-				} else if (version != TSC_SCHEMA_VERSION) {
-					throw new IOException("No mtr migration from version " + version);
+				final JsonObject entries = manifest.getAsJsonObject(NAMESPACES);
+				for (final var namespace : registered) {
+					if (!entries.has(namespace.name)) continue;
+					final int previous = version(entries.getAsJsonObject(namespace.name), namespace.name, namespace.version);
+					if (previous == 0 && namespace.name.equals(TSC_NAMESPACE_KEY)) {
+						// Never interpret a missing manifest as permission to replay an old archive
+						// over the current split tables.
+						final Path directory = file.getParent();
+						if (!Files.notExists(directory.resolve("mtr-migration/40002")) ||
+								!Files.notExists(directory.resolve("simulation_state/mtr")) ||
+								!Files.notExists(directory.resolve("rail_nodes")) ||
+								!Files.notExists(directory.resolve("tracked_deferred/sidings")) ||
+								!Files.notExists(directory.resolve("tracked_deferred/depots"))) {
+							throw new IOException("Missing mtr version for existing split storage");
+						}
+					}
+					if (previous < 0 || namespace.name.equals(TSC_NAMESPACE_KEY) &&
+							previous != 0 && previous != LEGACY_VERSION && previous != namespace.version) {
+						throw new IOException("Unsupported " + namespace.name + " schema " + previous);
+					}
 				}
+				manifests.put(file, manifest);
 			} catch (IOException | RuntimeException e) {
 				throw new IllegalStateException("Cannot open " + file + ": " + e.getMessage(), e);
 			}
 		}
 
-		pending.forEach((file, manifest) -> {
+		manifests.forEach((file, manifest) -> {
 			try {
 				final Path directory = file.getParent();
-				log.info("Upgrading {} to mtr schema {}", directory, TSC_SCHEMA_VERSION);
-				Migration40001.migrate(directory);
-				manifest.getAsJsonObject(NAMESPACES).getAsJsonObject(TSC_NAMESPACE_KEY).addProperty(SCHEMA_VERSION, TSC_SCHEMA_VERSION);
-				final String json = new GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(manifest);
-				FileLoader.replaceFile(file, out -> out.write(json.getBytes(StandardCharsets.UTF_8)));
+				final JsonObject entries = manifest.getAsJsonObject(NAMESPACES);
+				for (final var namespace : registered) {
+					final String name = namespace.name;
+					int previous = entries.has(name) ? version(entries.getAsJsonObject(name), name, namespace.version) : 0;
+					if (previous == namespace.version) continue;
+					if (name.equals(TSC_NAMESPACE_KEY) && previous == 0) {
+						Migration40001.migrate(directory);
+						publish(file, manifest, name, LEGACY_VERSION);
+						previous = LEGACY_VERSION;
+					}
+					log.info("Upgrading {} to {} schema {}", directory, name, namespace.version);
+					namespace.migration.migrate(directory, previous);
+					publish(file, manifest, name, namespace.version);
+				}
 			} catch (IOException | RuntimeException e) {
 				throw new IllegalStateException("Migration failed in " + file.getParent() + ": " + e.getMessage(), e);
 			}
 		});
+	}
+
+	private static void publish(Path file, JsonObject manifest, String name, int version) throws IOException {
+		final JsonObject entries = manifest.getAsJsonObject(NAMESPACES);
+		if (!entries.has(name)) entries.add(name, new JsonObject());
+		entries.getAsJsonObject(name).addProperty(SCHEMA_VERSION, version);
+		final String json = new GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(manifest);
+		FileLoader.replaceFile(file, out -> out.write(json.getBytes(StandardCharsets.UTF_8)));
 	}
 
 	private static JsonObject read(Path file) throws IOException {

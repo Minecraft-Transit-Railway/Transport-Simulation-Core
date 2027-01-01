@@ -49,6 +49,9 @@ public final class Siding extends SidingSchema implements Utilities {
 	private final Long2ObjectOpenHashMap<Vehicle> vehicleIdMap = new Long2ObjectOpenHashMap<>();
 	// A non-null list (even an empty one) is authoritative until init completes.
 	private @Nullable ObjectArrayList<VehicleSchema.Fields> pendingVehicles;
+	TrainSimulationState.@Nullable Pending pendingRecovery;
+	int timetablePosition = -1;
+	int timetableSize;
 	private boolean initialized;
 
 	/**
@@ -67,7 +70,7 @@ public final class Siding extends SidingSchema implements Utilities {
 
 	// A ready train may wait for access. The timetable request owns no route resources.
 	private static final long MAX_DISPATCH_DELAY_MILLIS = MILLIS_PER_MINUTE;
-	private @Nullable WaitingDeparture waitingDeparture;
+	@Nullable WaitingDeparture waitingDeparture;
 
 	/**
 	 * Current path speed changes, used for calculating duration along path
@@ -131,7 +134,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 	}
 
-	/** Bind saved vehicles only after the path calculation has cleared the live map. */
+	/** A staged train fleet stays private until the dimension's interlocking has been checked. */
 	public void init() {
 		final Depot area = getArea();
 		if (initialized || area == null || tick() || defaultPathData == null || pendingPathSignals != null) {
@@ -139,20 +142,60 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 		// tick() can have completed path generation before it resolved the parking rail.
 		if (signalingPlan == null) {
-			generatePathDistancesAndTimeSegments(currentPathSignals());
+			if (pendingRecovery == null || pendingRecovery.legacy()) {
+				generatePathDistancesAndTimeSegments(currentPathSignals());
+			} else if (pendingRecovery.canCompile(this) && pathSidingToMainRoute.stream().allMatch(section -> section.matchesPublishedTrainRail(data)) &&
+					pathMainRouteToSiding.stream().allMatch(section -> section.matchesPublishedTrainRail(data)) &&
+					area.getPath().stream().allMatch(section -> section.matchesPublishedTrainRail(data))) {
+				generatePathDistancesAndTimeSegments(pendingRecovery.signals());
+			} else {
+				discardPublishedPath();
+			}
 		}
-		if (pendingVehicles != null) {
-			for (final VehicleSchema.Fields fields : pendingVehicles) {
-				final Vehicle vehicle = new Vehicle(fields, createExtraData(area, defaultPathData), this, (Simulator) data);
+		if (pendingRecovery == null && pendingVehicles != null && data instanceof Simulator) {
+			for (final Vehicle vehicle : takeSavedVehicles()) {
+				if (vehicle.getIsOnRoute() && signalingPlan != null && signalingPlan.status() != SidingSignalingPlan.Status.SIMPLE) {
+					log.warn("Skipping vehicle {} without authority on siding {}", vehicle.getId(), id);
+					continue;
+				}
 				if (vehicleIdMap.put(vehicle.getId(), vehicle) != null) {
 					log.warn("Duplicate vehicle {} on siding {}, using last entry", vehicle.getId(), id);
 				}
 			}
-			pendingVehicles = null;
 		}
 		setAcceleration(acceleration);
 		setDeceleration(deceleration);
 		initialized = true;
+	}
+
+	Simulator simulator() {
+		return (Simulator) data;
+	}
+
+	ObjectArrayList<Vehicle> takeSavedVehicles() {
+		final var fields = pendingVehicles;
+		pendingVehicles = null;
+		final var vehicles = new ObjectArrayList<Vehicle>();
+		if (fields == null || fields.isEmpty()) return vehicles;
+		final Depot depot = getArea();
+		if (depot == null || defaultPathData == null || !(data instanceof Simulator simulator)) {
+			throw new IllegalStateException("Missing depot or parking rail");
+		}
+		for (final VehicleSchema.Fields vehicle : fields) {
+			vehicles.add(new Vehicle(vehicle, createExtraData(depot, defaultPathData), this, simulator));
+		}
+		return vehicles;
+	}
+
+	void restoreVehicle(Vehicle vehicle) {
+		vehicleIdMap.put(vehicle.getId(), vehicle);
+	}
+
+	void discardPublishedPath() {
+		signalingPlan = null;
+		cancelRouteGeneration();
+		pathMainRoute.clear();
+		departures.clear();
 	}
 
 	@Nullable
@@ -623,13 +666,37 @@ public final class Siding extends SidingSchema implements Utilities {
 			return;
 		}
 		final long scheduledMillis = request == null ? departures.getLong(departureIndex) : request.scheduledMillis;
-		if (!vehicle.tryStartUp(departureIndex, scheduledMillis, vehiclePositions) && request != null) {
+		if (vehicle.tryStartUp(departureIndex, scheduledMillis, vehiclePositions)) {
+			if (transportMode == TransportMode.TRAIN) vehicle.assignedSlot = slot(departureIndex);
+		} else if (request != null) {
 			waitingDeparture = request;
 			if (data instanceof Simulator simulator) simulator.trainSignaling.reportWaitingDeparture(vehicle, false);
 		}
 	}
 
-	private record WaitingDeparture(int departureIndex, long scheduledMillis, long timetableOffset, long repeatInterval, boolean realTime) {
+	record WaitingDeparture(int departureIndex, long scheduledMillis, long timetableOffset, long repeatInterval, boolean realTime) {
+	}
+
+	record TimetableSlot(long offset, long interval, boolean realTime) {}
+
+	TimetableSlot slot(int index) {
+		return new TimetableSlot(timetableOffset(index), getRepeatInterval(MILLIS_PER_DAY), getArea().getUseRealTime());
+	}
+
+	long timetableOffset(int index) {
+		if (index < 0 || index >= departures.size()) return Long.MIN_VALUE;
+		return departures.getLong(index) - (getArea().getUseRealTime() ? 0 : simulator().getMillisOfGameMidnight());
+	}
+
+	// A row number alone can silently refer to another trip after a timetable rewrite.
+	int matchSavedDeparture(long offset) {
+		int found = -1;
+		for (int i = 0; i < departures.size(); i++) {
+			if (timetableOffset(i) != offset) continue;
+			if (found >= 0) return -1;
+			found = i;
+		}
+		return found;
 	}
 
 	// Select the most recent occurrence, including across midnight. A new request must have
@@ -661,7 +728,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		// setGameTime rewrites the timetable. Compare the slot relative to game midnight
 		// without refreshing the original deadline at every clock correction.
 		final boolean realTime = depot.getUseRealTime();
-		final long offset = departures.getLong(index) - (realTime ? 0 : simulator.getMillisOfGameMidnight());
+		final long offset = timetableOffset(index);
 		if (waitingDeparture != null && waitingDeparture.departureIndex == index && waitingDeparture.timetableOffset == offset &&
 				waitingDeparture.repeatInterval == repeatInterval && waitingDeparture.realTime == realTime &&
 				now >= waitingDeparture.scheduledMillis && now - waitingDeparture.scheduledMillis < maxDelay) {

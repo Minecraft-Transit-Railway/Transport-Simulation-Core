@@ -8,6 +8,7 @@ import org.mtr.core.data.Depot;
 import org.mtr.core.generated.WebserverResources;
 import org.mtr.core.servlet.*;
 import org.mtr.core.simulation.Simulator;
+import org.mtr.core.simulation.StorageRegistry;
 import org.mtr.core.tool.Utilities;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
@@ -78,12 +79,16 @@ public class Main {
 			}
 
 			final Main main = new Main(Objects.requireNonNull(mainArguments.rootPath), mainArguments.webserverPort, mainArguments.threadedSimulation, mainArguments.threadedFileLoading, null, Objects.requireNonNull(mainArguments.dimensions));
-			main.readConsoleInput();
+			try {
+				main.readConsoleInput();
+			} finally {
+				main.stop();
+			}
 		} catch (ParameterException e) {
 			commandLine.usage(System.out);
 			log.error("Failed to parse arguments: {}", e.getMessage(), e);
 		} catch (Exception e) {
-			log.error("Failed to start simulation", e);
+			log.error("Simulation failed", e);
 			System.exit(1);
 		}
 	}
@@ -100,8 +105,12 @@ public class Main {
 	 * @param dimensions               one or more dimension identifiers to load
 	 */
 	public Main(Path rootPath, int webserverPort, boolean threadedSimulation, boolean threadedFileLoading, @Nullable Consumer<Webserver> additionalWebserverSetup, String... dimensions) {
+		this(new StorageRegistry(), rootPath, webserverPort, threadedSimulation, threadedFileLoading, additionalWebserverSetup, dimensions);
+	}
+
+	public Main(StorageRegistry registry, Path rootPath, int webserverPort, boolean threadedSimulation, boolean threadedFileLoading, @Nullable Consumer<Webserver> additionalWebserverSetup, String... dimensions) {
 		log.info("Loading files...");
-		simulators = Simulator.loadAll(rootPath, dimensions, threadedFileLoading);
+		simulators = Simulator.loadAll(rootPath, dimensions, threadedFileLoading, registry);
 
 		if (webserverPort > 0) {
 			webserver = new Webserver(webserverPort);
@@ -164,7 +173,7 @@ public class Main {
 	}
 
 	/**
-	 * Persist the current state of every simulator to disk.
+	 * Request a configuration save on the next simulation step in every dimension.
 	 */
 	public void save() {
 		simulators.forEach(Simulator::save);
@@ -177,18 +186,42 @@ public class Main {
 	public void stop() {
 		log.info("Stopping...");
 
+		RuntimeException failure = null;
 		if (webserver != null) {
-			webserver.stop();
+			try {
+				webserver.stop();
+			} catch (RuntimeException e) {
+				failure = e;
+			}
 		}
 
-		if (scheduledExecutorService != null) {
-			scheduledExecutorService.shutdown();
-			Utilities.awaitTermination(scheduledExecutorService);
-		}
+		boolean interrupted = Thread.interrupted();
+		try {
+			if (scheduledExecutorService != null) {
+				scheduledExecutorService.shutdown();
+				while (!scheduledExecutorService.isTerminated()) {
+					Utilities.awaitTermination(scheduledExecutorService);
+					interrupted |= Thread.interrupted();
+				}
+			}
 
-		log.info("Starting full save...");
-		simulators.forEach(Simulator::stop);
-		log.info("Stopped");
+			log.info("Starting full save...");
+			for (final Simulator simulator : simulators) {
+				try {
+					simulator.stop();
+				} catch (RuntimeException e) {
+					if (failure == null) failure = e;
+					else failure.addSuppressed(e);
+				}
+			}
+			if (failure != null) {
+				log.error("Simulation stopped with errors", failure);
+				throw failure;
+			}
+			log.info("Stopped");
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt();
+		}
 	}
 
 	private void readConsoleInput() {
@@ -198,16 +231,12 @@ public class Main {
 			try {
 				final String line = reader.readLine();
 				if (line == null) {
-					// Stdin closed (e.g. nohup'd background process) — keep ticking, no commands available.
-					stop();
+					// EOF and explicit stop commands both leave through the same shutdown path.
 					return;
 				}
 				final String[] input = line.trim().toLowerCase(Locale.ENGLISH).replaceAll("[^a-z ]", "").split(" ");
 				switch (input[0]) {
-					case "exit", "stop", "quit" -> {
-						stop();
-						return;
-					}
+					case "exit", "stop", "quit" -> { return; }
 					case "save", "save-all" -> save();
 					case "generate", "regenerate" -> {
 						final StringBuilder generateKey = new StringBuilder();
@@ -220,7 +249,6 @@ public class Main {
 				}
 			} catch (Exception e) {
 				log.error("Failed to read console input", e);
-				stop();
 				return;
 			}
 		}
