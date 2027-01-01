@@ -15,11 +15,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.msgpack.value.ValueFactory.newString;
+import static org.msgpack.value.ValueFactory.*;
 import static org.mtr.core.data.TransportMode.TRAIN;
 import static org.mtr.core.tool.Utilities.MILLIS_PER_DAY;
 
@@ -99,7 +101,7 @@ final class StorageLifecycleTest {
 			assertFalse(siding.containsKey(newString(excluded)), excluded);
 		}
 		final var published = map(DEFERRED + DEPOT);
-		for (String field : List.of("path", "lastGeneratedMillis", "lastGeneratedStatus", "lastGeneratedFailedStartId", "lastGeneratedFailedEndId", "lastGeneratedFailedSidingCount")) {
+		for (String field : List.of("path", "lastGeneratedMillis", "generationResult", "generationErrors")) {
 			assertFalse(depot.containsKey(newString(field)), field);
 			assertTrue(published.containsKey(newString(field)), field);
 		}
@@ -114,6 +116,64 @@ final class StorageLifecycleTest {
 		assertEquals(80, reloaded.getPath().getFirst().getEndDistance());
 		assertEquals(foreign, namespaces().get("other_mod"));
 		for (String name : files) assertEquals("opaque", Files.readString(file(name)), name);
+	}
+
+	@Test
+	void upgradeCollapsesBothEncodingsOfOnlyTheSixteenBetaConnectorColors() throws IOException {
+		final Rail rail = write40001();
+		final String source = "rails/53/" + rail.getHexId();
+		final var row = new LinkedHashMap<>(map(source));
+		final var colors = new ArrayList<Value>();
+		final var expected = new ArrayList<Value>();
+		for (final int rgb : new int[]{
+				0xFFFFFF, 0xD87F33, 0xB24CD8, 0x6699D8, 0xE5E533, 0x7FCC19, 0xF27FA5, 0x4C4C4C,
+				0x999999, 0x4C7F99, 0x7F3FB2, 0x334CB2, 0x664C33, 0x667F33, 0x993333, 0x191919}) {
+			colors.add(newInteger(0xFF000000 | rgb));
+			colors.add(newInteger(0xFF000000L | rgb));
+			colors.add(newInteger(rgb));
+			expected.add(newInteger(rgb));
+		}
+		// Independent IDs include a non-palette red and a wider ID with beta red in its low bits.
+		for (final long custom : new long[]{0x80000002L, 2, 0xFF123456L, 0x1FF993333L, 0xFFFF0000L}) {
+			colors.add(newInteger(custom));
+			expected.add(newInteger(custom));
+		}
+		row.put(newString("signalColors"), newArray(colors));
+		row.put(newString("other_mod"), newString("preserved"));
+		write(source, out -> out.packValue(newMap(row)).packInt(42)); // Trailing bytes from an in-place writer.
+
+		final Simulator simulator = open();
+		row.put(newString("signalColors"), newArray(expected));
+		assertEquals(row, map("rails/53/" + rail.getStorageKey()));
+		assertTrue(simulator.railIdMap.containsKey(rail.getHexId()));
+		simulator.stop();
+	}
+
+	@Test
+	void unversionedRailConvertsAdvancedRedAfterLegacyImport() throws IOException {
+		final Rail rail = write40001WithAdvancedRed();
+		Files.delete(file("manifest.json"));
+		final Simulator simulator = open();
+		assertTrue(simulator.railIdMap.get(rail.getHexId()).getSignalColors().contains(0x993333));
+		simulator.stop();
+	}
+
+	@Test
+	void interruptedRailRenameStillConvertsAdvancedRed() throws IOException {
+		final Rail rail = write40001WithAdvancedRed();
+		Files.move(file("rails/53/" + rail.getHexId()), file("rails/53/" + rail.getStorageKey()));
+		final Simulator simulator = open();
+		assertTrue(simulator.railIdMap.get(rail.getHexId()).getSignalColors().contains(0x993333));
+		simulator.stop();
+	}
+
+	private Rail write40001WithAdvancedRed() throws IOException {
+		final Rail rail = write40001();
+		final String source = "rails/53/" + rail.getHexId();
+		final var row = new LinkedHashMap<>(map(source));
+		row.put(newString("signalColors"), newArray(newInteger(0xFF993333)));
+		write(source, out -> out.packValue(newMap(row)));
+		return rail;
 	}
 
 	@Test

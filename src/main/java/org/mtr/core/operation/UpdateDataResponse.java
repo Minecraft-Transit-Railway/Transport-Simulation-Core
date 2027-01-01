@@ -52,7 +52,13 @@ public final class UpdateDataResponse extends UpdateDataResponseSchema {
 	}
 
 	public void addDepot(Depot depot) {
-		depots.add(depot);
+		// The simulator can start another generation before the client thread encodes this batch.
+		final var fields = new DepotCommon.Fields(depot);
+		fields.routeIds = fields.routeIds.clone();
+		fields.frequencies = fields.frequencies.clone();
+		fields.realTimeDepartures = fields.realTimeDepartures.clone();
+		fields.generationErrors = fields.generationErrors.clone();
+		depots.add(new DepotCommon(fields, data));
 	}
 
 	ObjectArrayList<Station> getStations() {

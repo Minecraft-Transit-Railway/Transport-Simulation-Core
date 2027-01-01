@@ -70,9 +70,9 @@ final class RepeatingTurnbackTest {
 				depot.tick();
 				siding.tick();
 			}
-			assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+			assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 			final var plan = siding.getSignalingPlan();
-			assertEquals(SidingSignalingPlan.Status.PATH_BASED, plan.status());
+			assertEquals(SidingSignalingPlan.SignalingMode.PATH_BASED, plan.mode());
 			layout = plan.vehiclePath();
 			final int last = layout.repeatEndIndex() - 1;
 			assertEquals(turnAtSeam, layout.path().get(last).isOppositeRail(layout.path().get(layout.repeatStartIndex())));

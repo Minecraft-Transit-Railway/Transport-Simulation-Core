@@ -1,6 +1,7 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.mtr.core.generator.javadsl.Generate;
 import org.mtr.core.generator.javadsl.GenerateRequestDto;
 import org.mtr.core.generator.javadsl.JavaExtends;
@@ -19,13 +20,9 @@ public class DepotCommonSpec extends AreaBaseSpec {
 
 	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S @Range(min = 0) long lastGeneratedMillis;
 
-	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S DepotCommon.GeneratedStatus lastGeneratedStatus;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S DepotCommon.GenerationResult generationResult;
 
-	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S long lastGeneratedFailedStartId;
-
-	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S long lastGeneratedFailedEndId;
-
-	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S long lastGeneratedFailedSidingCount;
+	@Save(SavePolicy.TRACKED_DEFERRED) @NoC2S ObjectArrayList<ParamMessage> generationErrors;
 
 	boolean useRealTime;
 

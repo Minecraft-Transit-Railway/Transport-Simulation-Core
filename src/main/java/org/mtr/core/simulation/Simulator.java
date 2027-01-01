@@ -64,7 +64,11 @@ public class Simulator extends Data implements Utilities {
 		// Direct deletion, invalid rails and failed siding ticks all converge here.
 		final Siding[] previousSidings = sidingIdMap.values().toArray(Siding[]::new);
 		mapIds(sidingIdMap, sidings);
+		final Depot[] previousDepots = depotIdMap.values().toArray(Depot[]::new);
 		mapIds(depotIdMap, depots);
+		for (final Depot depot : previousDepots) {
+			if (depotIdMap.get(depot.getId()) != depot) depot.cancelGeneration();
+		}
 		mapIds(homeIdMap, homes);
 		mapIds(landmarkIdMap, landmarks);
 		depots.forEach(depot -> depot.savedRails.clear());
@@ -79,14 +83,10 @@ public class Simulator extends Data implements Utilities {
 			depot.writePathCache();
 		});
 
-		// Finish pending generation only after the surviving sidings have been rebound.
 		for (final Siding siding : previousSidings) {
-			if (sidingIdMap.get(siding.getId()) != siding) {
-				siding.clearVehicles();
-				final Depot depot = siding.getArea();
-				if (depot != null && depotIdMap.get(depot.getId()) == depot) depot.onSidingRemoved(siding);
-			}
+			if (sidingIdMap.get(siding.getId()) != siding) siding.clearVehicles();
 		}
+		depots.forEach(Depot::onSidingsRebound);
 	}
 
 	private long lastMillis;

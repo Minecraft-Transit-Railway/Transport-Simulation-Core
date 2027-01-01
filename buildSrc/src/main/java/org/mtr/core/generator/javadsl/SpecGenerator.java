@@ -127,7 +127,7 @@ public final class SpecGenerator {
 		List<Field> parameters(boolean reader) {
 			final List<Field> result = new ArrayList<>();
 			if (!reader) {
-				fields.stream().filter(f -> f.fixed && !f.context && !f.custom() && !f.type.list() && f.initial == null).forEach(result::add);
+				fields.stream().filter(f -> f.fixed && !f.context && !f.custom() && !f.type.collection() && f.initial == null).forEach(result::add);
 			}
 			fields.stream().filter(Field::context).forEach(result::add);
 			if (parent != null) {
@@ -167,8 +167,16 @@ public final class SpecGenerator {
 					.map(e -> e.getSimpleName().toString()).toList();
 		}
 
-		boolean list() {
+		boolean collection() {
 			return container != null;
+		}
+
+		boolean map() {
+			return "StringMap".equals(suffix);
+		}
+
+		boolean list() {
+			return collection() && !map();
 		}
 	}
 
@@ -332,7 +340,7 @@ public final class SpecGenerator {
 		if (range != null && (!Set.of("Int", "Long", "Double").contains(type.suffix) || !(range.min() <= range.max()))) {
 			throw error(trees, member, "Invalid numeric @Range");
 		}
-		if (size != null && (!type.list() || size.min() < 0 || size.min() > size.max())) {
+		if (size != null && (!type.collection() || size.min() < 0 || size.min() > size.max())) {
 			throw error(trees, member, "Invalid collection @Size");
 		}
 		if (options != null && (type.enumeration == null || options.value().length == 0
@@ -340,14 +348,12 @@ public final class SpecGenerator {
 				|| (!List.of(options.value()).equals(List.of("")) && !type.enumNames().containsAll(List.of(options.value()))))) {
 			throw error(trees, member, "Expected distinct @TsEnum names declared by the field's enum");
 		}
-		final boolean fixed = type.list() || member.getAnnotation(Final.class) != null;
+		final boolean fixed = type.collection() || member.getAnnotation(Final.class) != null;
 		String initial = null;
 		String fallback = type.defaultValue;
-		if (type.list() || type.reference != null) {
-			if (loadDefault != null || initializer != null && !(type.list() && initializer instanceof NewClassTree creation
-					&& creation.getArguments().isEmpty() && creation.getClassBody() == null
-					&& trees.getTypeMirror(new TreePath(trees.getPath(member), initializer)).toString().equals(member.asType().toString()))) {
-				throw error(trees, member, "Only empty list construction is supported for collection and model fields");
+		if (type.collection() || type.reference != null) {
+			if (loadDefault != null || initializer != null && !emptyCollection(member, initializer, type)) {
+				throw error(trees, member, "Only empty collection construction is supported for collection and model fields");
 			}
 		} else {
 			if (initializer != null) {
@@ -363,6 +369,15 @@ public final class SpecGenerator {
 			}
 		}
 		return new Field(member, name, alias == null ? name : alias.value(), type, fixed, false, initial, fallback, direct || item);
+	}
+
+	private boolean emptyCollection(Element member, ExpressionTree initializer, ValueType type) {
+		if (!type.collection() || !(initializer instanceof NewClassTree creation)
+				|| !creation.getArguments().isEmpty() || creation.getClassBody() != null) return false;
+		final var created = trees.getTypeMirror(new TreePath(trees.getPath(member), initializer));
+		// A Map declaration may explicitly initialize the LinkedHashMap the generator would use.
+		if (type.map()) return created instanceof DeclaredType actual && type.container().equals(actual.asElement() + "<>");
+		return created.toString().equals(member.asType().toString());
 	}
 
 	static IllegalArgumentException error(Trees trees, Element element, String message) {

@@ -80,7 +80,7 @@ final class JavaModelWriter {
 	}
 
 	String initial(Field field, boolean reading) {
-		if (field.type().list()) return "new " + field.type().container() + "()";
+		if (field.type().collection()) return "new " + field.type().container() + "()";
 		final Reference ref = plan.index.reference(field);
 		if (ref != null) {
 			return plan.index.isRecord(ref.model()) && plan.index.hasDefault(ref.model()) ? ref.javaType() + ".DEFAULT" : "null";
@@ -94,6 +94,7 @@ final class JavaModelWriter {
 		out.line("package " + model.packageName() + ";\n");
 		final var methods = plan.methods.keySet().stream().filter(m -> m.target().model() == model).toList();
 		final Body networkConstructor = plan.networkConstructors.get(model);
+		if (layout.fields().stream().anyMatch(field -> field.type().map())) out.line("import org.mtr.core.serializer.StringMapCodec;");
 		if (networkConstructor != null || encoder.needsHook(ALL_SAVED) || methods.stream().anyMatch(m -> m.format() != JSON)) {
 			out.line("import java.io.IOException;");
 			out.line("import org.mtr.core.serializer.MessagePackReadChecks;");
@@ -180,7 +181,7 @@ final class JavaModelWriter {
 	private void applyRequestFields() {
 		out.javadoc(
 				"Applies editable request fields in place. Identity and fixed values stay unchanged.",
-				"Lists retain their identity. The receiver takes ownership of mutable request elements.",
+				"Collections retain their identity. The receiver takes ownership of mutable request elements.",
 				"<p>Override as public to allow in-place edits. Validate before calling super and",
 				"return false without changes to reject. Run follow-up work only if super succeeds.",
 				"The caller publishes new entities and reports edits only on success. There is no rollback.",
@@ -192,11 +193,12 @@ final class JavaModelWriter {
 			if (field.id()) continue;
 			final String target = "this." + field.name();
 			final String source = "request." + field.name() + "()";
-			// List references are final, but their contents are editable.
-			if (field.type().list()) {
+			// Collection references are final, but their contents are editable.
+			if (field.type().collection()) {
+				final String copy = field.type().map() ? "putAll" : "addAll";
 				out.open("if (" + target + " != " + source + ")");
 				out.line(target + ".clear();");
-				out.line(target + ".addAll(" + source + ");");
+				out.line(target + "." + copy + "(" + source + ");");
 				out.close();
 			} else if (!field.fixed()) {
 				out.line(target + " = " + source + ";");

@@ -6,7 +6,8 @@ import org.mtr.core.generated.data.DepotCommonSchema;
 import org.mtr.core.tool.Utilities;
 
 import java.io.IOException;
-import java.util.function.IntConsumer;
+import java.util.Collections;
+import java.util.List;
 
 public class DepotCommon extends DepotCommonSchema implements Utilities {
 
@@ -88,24 +89,13 @@ public class DepotCommon extends DepotCommonSchema implements Utilities {
 		return lastGeneratedMillis;
 	}
 
-	/**
-	 * @return the status of the last path generation attempt
-	 */
-	public GeneratedStatus getLastGeneratedStatus() {
-		return lastGeneratedStatus;
+	/** The last completed attempt, independent of the currently running trains. */
+	public GenerationResult getGenerationResult() {
+		return generationResult;
 	}
 
-	/**
-	 * @param generationStatusConsumer               if path generation failed between two saved rails, this consumer will be called with the saved rail IDs that path generation failed at
-	 * @param lastGeneratedFailedSidingCountConsumer if path generation failed between the siding and the main path, this consumer will be called with the number of sidings that couldn't connect to the main path
-	 */
-	public void getFailedPlatformIds(GenerationStatusConsumer generationStatusConsumer, IntConsumer lastGeneratedFailedSidingCountConsumer) {
-		if (lastGeneratedFailedStartId != 0 && lastGeneratedFailedEndId != 0) {
-			generationStatusConsumer.accept(lastGeneratedFailedStartId, lastGeneratedFailedEndId);
-		}
-		if (lastGeneratedFailedSidingCount > 0) {
-			lastGeneratedFailedSidingCountConsumer.accept((int) lastGeneratedFailedSidingCount);
-		}
+	public List<ParamMessage> getGenerationErrors() {
+		return Collections.unmodifiableList(generationErrors);
 	}
 
 	public boolean getRepeatInfinitely() {
@@ -128,12 +118,7 @@ public class DepotCommon extends DepotCommonSchema implements Utilities {
 		return realTimeDepartures;
 	}
 
-	@FunctionalInterface
-	public interface GenerationStatusConsumer {
-		void accept(long lastGeneratedFailedStartId, long lastGeneratedFailedEndId);
-	}
-
-	public enum GeneratedStatus {
-		NONE, SUCCESSFUL, NO_SIDINGS, TWO_PLATFORMS_REQUIRED, PATH_NOT_FOUND
+	public enum GenerationResult {
+		NONE, SUCCESSFUL, PARTIAL_SUCCESS, FAILED
 	}
 }

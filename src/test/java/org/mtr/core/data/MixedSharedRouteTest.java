@@ -76,7 +76,7 @@ final class MixedSharedRouteTest {
 			((Data) simulator).setCurrentMillis(1000);
 			leader = schedule(simulator, 0, 1050, 130, 510);
 			follower = schedule(simulator, 8, 26050, 130, 510);
-			simple = schedule(simulator, 24, simpleDeparture, 130, 580, SidingSignalingPlan.Status.SIMPLE);
+			simple = schedule(simulator, 24, simpleDeparture, 130, 580, SidingSignalingPlan.SignalingMode.SIMPLE);
 			for (Vehicle train : new Vehicle[]{leader, follower, simple}) train.simulate(50, trainPositionFrames(simulator), null);
 			simpleOffset = offset(simple);
 			followerOffset = offset(follower);

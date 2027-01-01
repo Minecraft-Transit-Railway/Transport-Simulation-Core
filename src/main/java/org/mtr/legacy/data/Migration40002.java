@@ -15,10 +15,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** One-time split of historical embedded groups. Never runs during ordinary saving. */
 public final class Migration40002 {
+	// The 4.1 beta connectors used these 16 MapColor values with all alpha bits set.
+	private static final Set<Integer> ADVANCED_SIGNAL_COLORS = Set.of(
+			0xFFFFFFFF, 0xFFD87F33, 0xFFB24CD8, 0xFF6699D8, 0xFFE5E533, 0xFF7FCC19, 0xFFF27FA5, 0xFF4C4C4C,
+			0xFF999999, 0xFF4C7F99, 0xFF7F3FB2, 0xFF334CB2, 0xFF664C33, 0xFF667F33, 0xFF993333, 0xFF191919);
+
 	private final Path directory;
 	private final Map<String, DeferredState.TableWriter> runtime = new LinkedHashMap<>();
 
@@ -29,7 +36,7 @@ public final class Migration40002 {
 	public static void migrate(Path directory, int from) throws IOException {
 		if (from != 40001) throw new IOException("No mtr migration from " + from);
 		final var nodes = PathSignalStorage.readLegacy(directory);
-		compactRailNames(directory.resolve("rails"));
+		migrateRails(directory.resolve("rails"));
 		final var migration = new Migration40002(directory);
 		// Only decode saved fields. Do not bind paths or run vehicles while converting a dimension.
 		final var context = new ClientData();
@@ -50,22 +57,65 @@ public final class Migration40002 {
 		}
 	}
 
-	// Old rail names already contain both endpoints. Neither the bucket nor the payload changes.
-	// A retry skips completed renames. A collision must never replace another rail.
-	private static void compactRailNames(Path rails) throws IOException {
+	private static void migrateRails(Path rails) throws IOException {
 		for (final Path file : FileLoader.listFiles(rails)) {
-			final String[] parts = file.getFileName().toString().split("-", -1);
-			if (parts.length == 2 && parts[0].length() == 16 && parts[1].length() == 16) continue;
-			if (parts.length != 6) throw new IOException("Invalid 40001 rail key " + file);
 			try {
+				final String[] parts = file.getFileName().toString().split("-", -1);
+				// An interrupted upgrade may already have renamed this row.
+				if (parts.length == 2 && parts[0].length() == 16 && parts[1].length() == 16) {
+					migrateSignalColors(file);
+					continue;
+				}
+				if (parts.length != 6) throw new IOException("Invalid 40001 rail key " + file);
 				final Position first = endpoint(parts, 0);
 				final Position second = endpoint(parts, 3);
 				final String key = Rail.storageKey(first, second);
 				final Path target = rails.resolve(FileLoader.fileName(key));
 				if (!target.getParent().equals(file.getParent())) throw new IOException("Wrong rail bucket for " + file);
+				if (!Files.notExists(target)) throw new IOException("Duplicate rail " + target);
+				migrateSignalColors(file);
 				Files.move(file, target);
-			} catch (IllegalArgumentException e) {
-				throw new IOException("Cannot pack rail endpoints for " + file, e);
+			} catch (IOException | RuntimeException e) {
+				throw new IOException("Cannot upgrade " + file, e);
+			}
+		}
+	}
+
+	private static void migrateSignalColors(Path file) throws IOException {
+		final byte[] bytes = Files.readAllBytes(file);
+		try (var in = MessagePackReadChecks.UNPACKER_CONFIG.newUnpacker(bytes)) {
+			for (int remaining = MessagePackReadChecks.readMapSize(in); remaining > 0; remaining--) {
+				if (!in.unpackString().equals("signalColors")) {
+					in.skipValue();
+					continue;
+				}
+				final int start = Math.toIntExact(in.getTotalReadBytes());
+				final var colors = new LinkedHashSet<Long>();
+				boolean changed = false;
+				for (int count = MessagePackReadChecks.readArraySize(in); count > 0; count--) {
+					final long value = in.unpackLong();
+					final int color = (int) value;
+					// Both signed and unsigned 32-bit encodings exist. Preserve unrelated long IDs.
+					if ((value == color || value == Integer.toUnsignedLong(color)) && ADVANCED_SIGNAL_COLORS.contains(color)) {
+						colors.add(value & 0xFFFFFF);
+						changed = true;
+					} else {
+						colors.add(value);
+					}
+				}
+				if (!changed) return;
+				// Copy the rest of the original map verbatim, including any unknown fields.
+				// Older in-place writers could leave unrelated bytes after the first map.
+				final int end = Math.toIntExact(in.getTotalReadBytes());
+				in.skipValue((remaining - 1) * 2);
+				final int mapEnd = Math.toIntExact(in.getTotalReadBytes());
+				FileLoader.replaceFile(file, colors, (converted, out) -> {
+					out.writePayload(bytes, 0, start);
+					out.packArrayHeader(converted.size());
+					for (final long color : converted) out.packLong(color);
+					out.writePayload(bytes, end, mapEnd - end);
+				});
+				return;
 			}
 		}
 	}

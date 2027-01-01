@@ -8,17 +8,21 @@ import org.msgpack.core.MessagePack;
 import org.mtr.core.operation.DeleteDataRequest;
 import org.mtr.core.operation.DepotOperationByIds;
 import org.mtr.core.operation.DepotOperationByName;
+import org.mtr.core.operation.UpdateDataResponse;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.SidingPathInputTest.*;
-import static org.mtr.core.data.SidingSignalingPlan.Status.*;
+import static org.mtr.core.data.SidingSignalingPlan.SignalingMode.*;
 import static org.mtr.core.data.TrainSimulationTestSupport.*;
 import static org.mtr.core.data.TransportMode.TRAIN;
 
@@ -96,7 +100,8 @@ final class DepotSignalRefreshTest {
 	}
 
 	private static void assertSharedSection(SidingSignalingPlan plan, boolean expected) {
-		assertEquals(PATH_BASED, plan.status());
+		assertTrue(plan.canDispatch());
+		assertEquals(PATH_BASED, plan.mode());
 		final var section = plan.routes().blocks().stream().filter(block -> block.endpoints().entrance().equals(ENTRANCE)).findFirst().orElseThrow();
 		assertEquals(EXIT, section.endpoints().exit());
 		assertEquals(expected, section.allowsFollowing());
@@ -119,6 +124,183 @@ final class DepotSignalRefreshTest {
 		simulator.sync();
 	}
 
+	private void finishGeneration(Depot... depots) {
+		for (int i = 0; i < 100; i++) {
+			boolean busy = false;
+			for (final Depot current : depots) {
+				if (!current.generatingPath()) continue;
+				busy = true;
+				current.tick();
+				current.savedRails.forEach(Siding::tick);
+			}
+			if (!busy) return;
+		}
+		fail("Generation did not complete");
+	}
+
+	private List<ClientData> receiveReports() throws IOException {
+		final List<UpdateDataResponse> responses = new ObjectArrayList<>();
+		simulator.processMessagesS2C(message -> {
+			if (OperationProcessor.GENERATION_STATUS_UPDATE.equals(message.key)) responses.add((UpdateDataResponse) message.data);
+		});
+		final List<ClientData> results = new ObjectArrayList<>();
+		for (final UpdateDataResponse response : responses) {
+			final ClientData client = new ClientData();
+			try (final var out = MessagePack.newDefaultBufferPacker()) {
+				response.encodeNetwork(out);
+				try (final var in = MessagePack.newDefaultUnpacker(out.toByteArray())) {
+					UpdateDataResponse.decodeNetwork(in, client).write();
+					assertFalse(in.hasNext());
+				}
+			}
+			results.add(client);
+		}
+		return results;
+	}
+
+	@Test
+	void oneDisconnectedSidingReportsBothLegsOnceAndDoesNotConsumeTheDeparture() throws IOException {
+		registerAreasAndRoute();
+		final Siding disconnected = first.containsPos(node(0, 24)) ? first : second;
+		final Siding connected = disconnected == first ? second : first;
+		disconnected.setName("1");
+		connected.setName("2");
+		disconnected.setUnlimitedVehicles(true);
+		connected.setUnlimitedVehicles(true);
+		final Rail link = Data.tryGet(simulator.positionsToRail, node(80, 24), node(180, 0));
+		new DeleteDataRequest().addRailId(link.getHexId()).delete(simulator);
+		depot.getRealTimeDepartures().add(1050);
+		((Data) simulator).setCurrentMillis(0);
+		requestRefresh();
+		finishGeneration(depot);
+		assertEquals(DepotCommon.GenerationResult.PARTIAL_SUCCESS, depot.getGenerationResult());
+		assertEquals(1, depot.getGenerationErrors().size());
+		final ParamMessage error = depot.getGenerationErrors().getFirst();
+		assertEquals("siding_paths_not_found", error.getKey());
+		assertEquals(disconnected.getHexId(), error.getParameters().get("for$siding"));
+		assertEquals(0, disconnected.timetablePosition);
+		assertNull(disconnected.getSignalingPlan());
+		assertTrue(disconnected.matchSavedDeparture(1050) < 0);
+		assertNotNull(connected.getSignalingPlan());
+		for (int i = 0; i < 80; i++) tickSimulator(simulator, 50);
+		assertNotNull(simulator.trainSignaling.authorityFor(onlyTrain(connected)));
+
+		// A later synchronous failure must neither inherit the previous errors nor mutate the queued report.
+		depot.routes.getFirst().getRoutePlatforms().removeLast();
+		depot.writeRouteCache(simulator.routeIdMap);
+		requestRefresh();
+		final List<ClientData> reports = receiveReports();
+		assertEquals(2, reports.size());
+		final DepotCommon previous = reports.getFirst().depotIdMap.get(depot.getId());
+		assertEquals(DepotCommon.GenerationResult.PARTIAL_SUCCESS, previous.getGenerationResult());
+		assertEquals(error.getParameters(), previous.getGenerationErrors().getFirst().getParameters());
+		final var latest = reports.getLast().depotIdMap.get(depot.getId()).getGenerationErrors();
+		assertEquals(1, latest.size());
+		assertEquals("two_platforms_required", latest.getFirst().getKey());
+		assertTrue(latest.getFirst().getParameters().isEmpty());
+	}
+
+	@Test
+	void failedSearchKeepsTheOriginalRouteAndParameterOrderAcrossEditsNetworkAndDisk() throws Exception {
+		registerAreasAndRoute();
+		final Route route = depot.routes.getFirst();
+		final var origin = route.getRoutePlatforms().getFirst().platform;
+		final var destination = route.getRoutePlatforms().getLast().platform;
+		final Rail link = Data.tryGet(simulator.positionsToRail, node(220, 0), node(300, 0));
+		new DeleteDataRequest().addRailId(link.getHexId()).delete(simulator);
+		requestRefresh();
+		final Route replacement = new Route(TRAIN, simulator);
+		replacement.getRoutePlatforms().addAll(route.getRoutePlatforms());
+		simulator.routes.add(replacement);
+		depot.getRouteIds().set(0, replacement.getId());
+		simulator.sync();
+		finishGeneration(depot);
+		final var received = receiveReports().getFirst().depotIdMap.get(depot.getId());
+		simulator.stop();
+		final Simulator reloaded = new Simulator("line", new String[]{"line"}, directory, false);
+		for (final DepotCommon report : List.of(received, reloaded.depotIdMap.get(depot.getId()))) {
+			assertEquals(DepotCommon.GenerationResult.FAILED, report.getGenerationResult());
+			assertEquals(1, report.getGenerationErrors().size());
+			final var error = report.getGenerationErrors().getFirst();
+			assertEquals("route_path_not_found_between", error.getKey());
+			assertEquals(List.of("on$route", "from$platform", "to$platform"), List.copyOf(error.getParameters().keySet()));
+			assertEquals(List.of(route.getHexId(), origin.getHexId(), destination.getHexId()), List.copyOf(error.getParameters().values()));
+			assertThrows(UnsupportedOperationException.class, () -> error.getParameters().clear());
+		}
+	}
+
+	@Test
+	void batchIncludesSynchronousFailureAndBothAsynchronousReportsExactlyOnce() throws IOException {
+		registerAreasAndRoute();
+		final Depot other = new Depot(TRAIN, simulator);
+		final Depot empty = new Depot(TRAIN, simulator);
+		depot.setCorners(new Position(-10, -5, -10), new Position(90, 5, 10));
+		other.setCorners(new Position(-10, -5, 14), new Position(90, 5, 34));
+		empty.setCorners(new Position(-10, -5, 40), new Position(90, 5, 50));
+		other.getRouteIds().addAll(depot.getRouteIds());
+		simulator.depots.add(other);
+		simulator.depots.add(empty);
+		simulator.sync();
+		Depot.generateDepots(simulator, ObjectArrayList.of(empty, depot, other, depot));
+		finishGeneration(other);
+		assertTrue(receiveReports().isEmpty());
+		finishGeneration(depot);
+		final List<ClientData> reports = receiveReports();
+		assertEquals(1, reports.size());
+		final ClientData result = reports.getFirst();
+		assertEquals(3, result.depots.size());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, result.depotIdMap.get(other.getId()).getGenerationResult());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, result.depotIdMap.get(depot.getId()).getGenerationResult());
+		assertEquals("no_sidings", result.depotIdMap.get(empty.getId()).getGenerationErrors().getFirst().getKey());
+	}
+
+	@Test
+	void deletingAPendingDepotCompletesTheBatchWithoutResurrectingIt() throws IOException {
+		registerAreasAndRoute();
+		final Depot empty = new Depot(TRAIN, simulator);
+		empty.setCorners(new Position(-10, -5, 40), new Position(90, 5, 50));
+		simulator.depots.add(empty);
+		simulator.sync();
+		Depot.generateDepots(simulator, ObjectArrayList.of(empty, depot));
+		assertTrue(receiveReports().isEmpty());
+		new DeleteDataRequest().addDepotId(depot.getId()).delete(simulator);
+		final var reports = receiveReports();
+		assertEquals(1, reports.size());
+		assertEquals(Set.of(empty.getId()), reports.getFirst().depotIdMap.keySet());
+		assertFalse(depot.generatingPath());
+	}
+
+	@Test
+	void repeatedFailureInOneTickPublishesDistinctReports() throws IOException {
+		registerAreasAndRoute();
+		depot.routes.getFirst().getRoutePlatforms().removeLast();
+		depot.writeRouteCache(simulator.routeIdMap);
+		requestRefresh();
+		requestRefresh();
+		final var reports = receiveReports();
+		assertEquals(2, reports.size());
+		assertNotEquals(reports.getFirst().depotIdMap.get(depot.getId()).getLastGeneratedMillis(),
+				reports.getLast().depotIdMap.get(depot.getId()).getLastGeneratedMillis());
+	}
+
+	@Test
+	void disconnectingRailsKeepsAnIsolatedNodeUntilItIsExplicitlyRemoved() {
+		final Position position = EXIT.position();
+		simulator.pathSignals.set(new SignalLocation(position, Angle.W), true);
+		final var original = simulator.pathSignals.snapshot(true);
+		final var left = Data.tryGet(simulator.positionsToRail, node(220, 0), position);
+		final var right = Data.tryGet(simulator.positionsToRail, position, node(380, 0));
+		new DeleteDataRequest().addRailId(left.getHexId()).addRailId(right.getHexId()).delete(simulator);
+		assertSame(original, simulator.pathSignals.snapshot(true));
+		new DeleteDataRequest().addRailNodePosition(position).addRailNodePosition(position).delete(simulator);
+		assertEquals(Set.of(ENTRANCE), simulator.pathSignals.signals().keySet());
+		assertEquals(3, original.followingBySignal().size());
+		simulator.save();
+		tickSimulator(simulator, 50);
+		final Simulator reloaded = new Simulator("line", new String[]{"line"}, directory, false);
+		assertEquals(simulator.pathSignals.signals(), reloaded.pathSignals.signals());
+	}
+
 	@Test
 	void reloadCompilesSavedSignalsBeforeTheFirstRefresh() {
 		registerAreasAndRoute();
@@ -130,7 +312,7 @@ final class DepotSignalRefreshTest {
 
 		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
 		assertEquals(2, copy.sidings.size());
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, copy.depotIdMap.get(depot.getId()).getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, copy.depotIdMap.get(depot.getId()).getGenerationResult());
 		assertEquals(simulator.pathSignals.signals(), copy.pathSignals.signals());
 		assertEquals(Boolean.FALSE, copy.pathSignals.signals().get(EXIT));
 		for (final Siding siding : copy.sidings) {
@@ -150,7 +332,7 @@ final class DepotSignalRefreshTest {
 
 		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
 		final Depot loaded = copy.depotIdMap.get(depot.getId());
-		assertEquals(DepotCommon.GeneratedStatus.NONE, loaded.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.NONE, loaded.getGenerationResult());
 		assertEquals(0, loaded.getLastGeneratedMillis());
 		assertEquals(2, loaded.savedRails.size());
 		for (Siding siding : loaded.savedRails) assertNull(siding.getSignalingPlan());
@@ -168,7 +350,7 @@ final class DepotSignalRefreshTest {
 		final Depot loaded = copy.depotIdMap.get(depot.getId());
 		assertEquals(3, loaded.savedRails.size());
 		assertEquals(2, loaded.savedRails.stream().filter(s -> s.getSignalingPlan() != null).count());
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, loaded.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, loaded.getGenerationResult());
 	}
 
 	@Test
@@ -187,7 +369,7 @@ final class DepotSignalRefreshTest {
 
 		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
 		final Depot loaded = copy.depotIdMap.get(depot.getId());
-		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, loaded.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.FAILED, loaded.getGenerationResult());
 		assertFalse(copy.trainSignaling.hasActiveRuns());
 		assertEquals(2, loaded.savedRails.size());
 		for (Siding siding : loaded.savedRails) {
@@ -197,7 +379,7 @@ final class DepotSignalRefreshTest {
 		Depot.generateDepots(copy, ObjectArrayList.of(loaded));
 		for (int i = 0; i < 20; i++) loaded.tick();
 		for (Siding siding : loaded.savedRails) assertSharedSection(finish(siding), true);
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, loaded.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, loaded.getGenerationResult());
 	}
 
 	private Vehicle onlyTrain(Siding siding) {
@@ -312,7 +494,7 @@ final class DepotSignalRefreshTest {
 		registerAreasAndRoute();
 		requestRefresh();
 		finishMainRoute();
-		assertEquals(pbs ? PATH_BASED : SIMPLE, finish(first).status());
+		assertEquals(pbs ? PATH_BASED : SIMPLE, finish(first).mode());
 		finish(second);
 		((Data) simulator).setCurrentMillis(0);
 		assertTrue(first.addDeparture(1050));
@@ -429,7 +611,7 @@ final class DepotSignalRefreshTest {
 	void manualTractionCannotBypassAnInvalidPbsPlan() {
 		simulator.pathSignals.clear();
 		final Vehicle train = manualTrain();
-		assertEquals(NO_MAIN_ROUTE_SIGNAL, first.getSignalingPlan().status());
+		assertEquals("no_main_route_signal", first.getSignalingPlan().errorKey());
 		for (int i = 0; i < 20; i++) driverInput(train, true, false);
 		tickSimulator(simulator, 100);
 		assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
@@ -494,7 +676,7 @@ final class DepotSignalRefreshTest {
 		finishMainRoute();
 		finish(second);
 		new DeleteDataRequest().addSidingId(first.getId()).delete(simulator);
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 		for (int i = 0; i < 15; i++) tickSimulator(simulator, 100);
 		assertNotNull(simulator.trainSignaling.authorityFor(onlyTrain(second)));
 	}
@@ -505,7 +687,8 @@ final class DepotSignalRefreshTest {
 		requestRefresh();
 		new DeleteDataRequest().addSidingId(first.getId()).addSidingId(second.getId()).delete(simulator);
 		for (int i = 0; i < 20; i++) depot.tick();
-		assertEquals(DepotCommon.GeneratedStatus.NO_SIDINGS, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
+		assertEquals("no_sidings", depot.getGenerationErrors().getFirst().getKey());
 	}
 
 	@Test
@@ -514,7 +697,8 @@ final class DepotSignalRefreshTest {
 		requestRefresh();
 		finishMainRoute();
 		new DeleteDataRequest().addSidingId(first.getId()).addSidingId(second.getId()).delete(simulator);
-		assertEquals(DepotCommon.GeneratedStatus.NO_SIDINGS, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
+		assertEquals("no_sidings", depot.getGenerationErrors().getFirst().getKey());
 	}
 
 	@Test
@@ -529,9 +713,9 @@ final class DepotSignalRefreshTest {
 
 		requestRefresh();
 		finishMainRoute();
-		assertEquals(NO_MAIN_ROUTE_SIGNAL, finish(second).status());
-		assertEquals(NO_MAIN_ROUTE_SIGNAL, finish(first).status());
-		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, depot.getLastGeneratedStatus());
+		assertEquals("no_main_route_signal", finish(second).errorKey());
+		assertEquals("no_main_route_signal", finish(first).errorKey());
+		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
 		assertFalse(first.addDeparture(1050));
 	}
 
@@ -556,9 +740,9 @@ final class DepotSignalRefreshTest {
 		final var original = finish(first);
 		simulator.pathSignals.set(ENTRANCE, false);
 		requestRefresh();
-		final var pendingStatus = depot.getLastGeneratedStatus();
+		final var pendingStatus = depot.getGenerationResult();
 		for (int i = 0; i < 20; i++) assertFalse(second.tick());
-		assertEquals(pendingStatus, depot.getLastGeneratedStatus());
+		assertEquals(pendingStatus, depot.getGenerationResult());
 		assertNull(second.getSignalingPlan());
 		assertSame(original, first.getSignalingPlan());
 		finishMainRoute();
@@ -601,7 +785,7 @@ final class DepotSignalRefreshTest {
 		depot.getRealTimeDepartures().add(1150);
 		depot.getRealTimeDepartures().add(1200);
 		finish(second);
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 		((Data) simulator).setCurrentMillis(1200);
 		first.simulateVehicles(100, trainPositionFrames(simulator));
 		assertTrue(train.getIsOnRoute());
@@ -629,7 +813,8 @@ final class DepotSignalRefreshTest {
 		final var lastStop = route.getRoutePlatforms().removeLast();
 		depot.writeRouteCache(simulator.routeIdMap);
 		requestRefresh();
-		assertEquals(DepotCommon.GeneratedStatus.TWO_PLATFORMS_REQUIRED, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
+		assertEquals("two_platforms_required", depot.getGenerationErrors().getFirst().getKey());
 		assertSame(original, first.getSignalingPlan());
 		assertSame(authority, simulator.trainSignaling.authorityFor(train));
 
@@ -639,8 +824,8 @@ final class DepotSignalRefreshTest {
 		assertSame(authority, simulator.trainSignaling.authorityFor(train));
 		finishMainRoute();
 		assertNull(simulator.trainSignaling.authorityFor(train));
-		assertEquals(SIMPLE, finish(first).status());
-		assertEquals(SIMPLE, finish(second).status());
+		assertEquals(SIMPLE, finish(first).mode());
+		assertEquals(SIMPLE, finish(second).mode());
 	}
 
 	@Test
@@ -661,9 +846,9 @@ final class DepotSignalRefreshTest {
 		final var forward = simulator.positionsToRail.get(ENTRANCE.position());
 		final Rail missing = forward.remove(EXIT.position());
 		assertNotNull(missing);
-		assertEquals(INVALID_RAIL, finish(first).status());
-		assertEquals(INVALID_RAIL, finish(second).status());
-		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, depot.getLastGeneratedStatus());
+		assertEquals("invalid_rail", finish(first).errorKey());
+		assertEquals("invalid_rail", finish(second).errorKey());
+		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
 		first.startGeneratingDepartures();
 		assertFalse(first.addDeparture(1050));
 		first.setUnlimitedVehicles(true);
@@ -680,7 +865,7 @@ final class DepotSignalRefreshTest {
 		finishMainRoute();
 		assertSharedSection(finish(first), true);
 		assertSharedSection(finish(second), true);
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 		assertTrue(first.addDeparture(1100));
 	}
 
@@ -699,7 +884,7 @@ final class DepotSignalRefreshTest {
 		for (int i = 0; i < 100 && (first.getSignalingPlan() == null || second.getSignalingPlan() == null); i++) {
 			tickSimulator(simulator, 50);
 		}
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 		assertSharedSection(first.getSignalingPlan(), false);
 		assertSharedSection(second.getSignalingPlan(), false);
 	}
@@ -739,10 +924,10 @@ final class DepotSignalRefreshTest {
 		depot.setUsePathBasedSignaling(true);
 		finishMainRoute();
 		final var simple = finish(first);
-		assertEquals(SIMPLE, simple.status());
+		assertEquals(SIMPLE, simple.mode());
 		assertTrue(simple.signalPassages().isEmpty());
 		assertNull(simple.routes());
-		assertEquals(SIMPLE, finish(second).status());
+		assertEquals(SIMPLE, finish(second).mode());
 		assertTrue(first.addDeparture(1050));
 
 		requestRefresh();
@@ -752,8 +937,8 @@ final class DepotSignalRefreshTest {
 		assertSharedSection(finish(first), true);
 		requestRefresh();
 		finishMainRoute();
-		assertEquals(SIMPLE, finish(first).status());
-		assertEquals(SIMPLE, finish(second).status());
+		assertEquals(SIMPLE, finish(first).mode());
+		assertEquals(SIMPLE, finish(second).mode());
 	}
 
 	@Test
@@ -766,18 +951,18 @@ final class DepotSignalRefreshTest {
 		for (Siding siding : new Siding[]{first, second}) {
 			final var invalid = finish(siding);
 			assertFalse(invalid.signalPassages().isEmpty());
-			assertEquals(NO_MAIN_ROUTE_SIGNAL, invalid.status());
+			assertEquals("no_main_route_signal", invalid.errorKey());
 			assertFalse(siding.addDeparture(1050));
 		}
-		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
 
 		// The first platform rail is shared with the departure leg.
 		simulator.pathSignals.set(ENTRANCE, false);
 		requestRefresh();
 		finishMainRoute();
-		assertEquals(PATH_BASED, finish(first).status());
-		assertEquals(PATH_BASED, finish(second).status());
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		assertEquals(PATH_BASED, finish(first).mode());
+		assertEquals(PATH_BASED, finish(second).mode());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 	}
 
 	private Depot moveSecondSidingToNewDepot() {
@@ -842,10 +1027,10 @@ final class DepotSignalRefreshTest {
 		simulator.pathSignals.clear();
 		for (int i = 0; i < 20; i++) simple.tick();
 		finishMainRoute();
-		assertEquals(SIMPLE, finish(second).status());
+		assertEquals(SIMPLE, finish(second).mode());
 		assertSharedSection(finish(first), true);
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, simple.getLastGeneratedStatus());
-		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, simple.getGenerationResult());
+		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, depot.getGenerationResult());
 	}
 
 	@Test void colorEditHalfwayThroughGeneratingTwoSidings() throws Exception {

@@ -155,7 +155,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 		if (pendingRecovery == null && pendingVehicles != null && data instanceof Simulator) {
 			for (final Vehicle vehicle : takeSavedVehicles()) {
-				if (vehicle.getIsOnRoute() && signalingPlan != null && signalingPlan.status() != SidingSignalingPlan.Status.SIMPLE) {
+				if (vehicle.getIsOnRoute() && signalingPlan != null && (!signalingPlan.canDispatch() || signalingPlan.publishedSignals().usePathBasedSignaling())) {
 					log.warn("Skipping vehicle {} without authority on siding {}", vehicle.getId(), id);
 					continue;
 				}
@@ -249,6 +249,8 @@ public final class Siding extends SidingSchema implements Utilities {
 		signalingPlan = null;
 		clearActiveVehicles();
 		departures.clear();
+		final Depot area = getArea();
+		if (area != null) area.startGeneratingPath(this);
 		pendingPathSignals = pathSignals;
 		sidingPathFinderSidingToMainRoute.add(new SidingPathFinder<>(data, this, firstPlatform, -1));
 		if (lastPlatform != null) {
@@ -258,22 +260,18 @@ public final class Siding extends SidingSchema implements Utilities {
 
 	public boolean tick() {
 		final Depot area = getArea();
-		// Generate any pending paths
-		SidingPathFinder.findPathTick(pathSidingToMainRoute, sidingPathFinderSidingToMainRoute, area == null ? 0 : area.getCruisingAltitude(), () -> finishGeneratingPath(false), (startSavedRail, endSavedRail) -> {
-			log.info("Path not found from {} siding {} to main route", getDepotName(), name);
-			finishGeneratingPath(true);
-		});
-		SidingPathFinder.findPathTick(pathMainRouteToSiding, sidingPathFinderMainRouteToSiding, area == null ? 0 : area.getCruisingAltitude(), () -> {
-			if (area != null) {
-				if (SidingPathFinder.overlappingPaths(area.getPath(), pathMainRouteToSiding)) {
+		if (pendingPathSignals != null) {
+			final long altitude = area == null ? 0 : area.getCruisingAltitude();
+			SidingPathFinder.findPathTick(pathSidingToMainRoute, sidingPathFinderSidingToMainRoute, altitude, () -> {}, failed -> {});
+			SidingPathFinder.findPathTick(pathMainRouteToSiding, sidingPathFinderMainRouteToSiding, altitude, () -> {
+				if (area != null && SidingPathFinder.overlappingPaths(area.getPath(), pathMainRouteToSiding)) {
 					pathMainRouteToSiding.removeFirst();
 				}
+			}, failed -> {});
+			if (sidingPathFinderSidingToMainRoute.isEmpty() && sidingPathFinderMainRouteToSiding.isEmpty()) {
+				finishGeneratingPath(area);
 			}
-			finishGeneratingPath(false);
-		}, (startSavedRail, endSavedRail) -> {
-			log.info("Path not found from main route to {} siding {}", getDepotName(), name);
-			finishGeneratingPath(true);
-		});
+		}
 
 		// Attempt to find a corresponding rail for this siding and return true if failed
 		if (defaultPathData == null) {
@@ -281,9 +279,8 @@ public final class Siding extends SidingSchema implements Utilities {
 			if (rail == null) {
 				// Ensure depot generation is unblocked before this invalid siding is removed
 				if (!sidingPathFinderSidingToMainRoute.isEmpty() || !sidingPathFinderMainRouteToSiding.isEmpty()) {
-					sidingPathFinderSidingToMainRoute.clear();
-					sidingPathFinderMainRouteToSiding.clear();
-					finishGeneratingPath(true);
+					cancelRouteGeneration();
+					if (area != null) area.finishGeneratingPath(this, "invalid_rail");
 				}
 			} else {
 				defaultPathData = new PathData(rail, id, 1, -1, 0, rail.railMath.getLength(), position1, rail.getStartAngle(position1), position2, rail.getStartAngle(position2));
@@ -385,7 +382,7 @@ public final class Siding extends SidingSchema implements Utilities {
 
 	public boolean addDeparture(long departure) {
 		final Depot area = getArea();
-		if (getIsManual() || hasInvalidSignalingPlan()) {
+		if (getIsManual() || transportMode == TransportMode.TRAIN && (signalingPlan == null || !signalingPlan.canDispatch())) {
 			return false;
 		} else if (getIsUnlimited()) {
 			departures.add(departure);
@@ -751,27 +748,22 @@ public final class Siding extends SidingSchema implements Utilities {
 		return -1;
 	}
 
-	private boolean hasInvalidSignalingPlan() {
-		return signalingPlan != null && !signalingPlan.canDispatch();
-	}
+	/** Both searches have finished. Capture missing legs before path compilation clears incomplete paths. */
+	private void finishGeneratingPath(@Nullable Depot area) {
+		final boolean missingExit = pathSidingToMainRoute.isEmpty();
+		final boolean missingReturn = area != null && !area.getRepeatInfinitely() && pathMainRouteToSiding.isEmpty();
+		writePathCache();
+		generatePathDistancesAndTimeSegments(pendingPathSignals);
+		pendingPathSignals = null;
+		if (area == null) return;
 
-	/**
-	 * Should only be called after a path is generated, whether successful or not.
-	 */
-	private void finishGeneratingPath(boolean failed) {
-		final Depot area = getArea();
-		if (failed && area != null) {
-			area.sidingPathGenerationFailed();
-		}
-		if (sidingPathFinderSidingToMainRoute.isEmpty() && sidingPathFinderMainRouteToSiding.isEmpty()) {
-			writePathCache();
-			generatePathDistancesAndTimeSegments(pendingPathSignals);
-			pendingPathSignals = null;
-			if (area != null) {
-				if (hasInvalidSignalingPlan()) area.sidingPathGenerationFailed();
-				area.finishGeneratingPath(id);
-			}
-		}
+		final String errorKey;
+		if (missingExit && missingReturn) errorKey = "siding_paths_not_found";
+		else if (missingExit) errorKey = "siding_exit_path_not_found";
+		else if (missingReturn) errorKey = "siding_return_path_not_found";
+		else if (transportMode == TransportMode.TRAIN) errorKey = signalingPlan == null ? "invalid_rail" : signalingPlan.errorKey();
+		else errorKey = null;
+		area.finishGeneratingPath(this, errorKey);
 	}
 
 	private VehicleDeviationInfo getVehicleDeviationInfo(long currentMillis, int departureIndex, long departureOffset) {

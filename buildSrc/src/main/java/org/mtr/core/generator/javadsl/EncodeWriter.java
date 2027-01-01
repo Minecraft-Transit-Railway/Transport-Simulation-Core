@@ -83,6 +83,9 @@ final class EncodeWriter {
 			if (hook) {
 				final String call = prefix + "encode" + field.capitalized();
 				out.line(json ? "out.add(" + key + ", " + call + "Json());" : call + "(out);");
+			} else if (field.type().map()) {
+				out.line(json ? "out.add(" + key + ", StringMapCodec.encodeJson(" + value + "));"
+						: "StringMapCodec.encode(out, " + value + ");");
 			} else if (field.type().list()) {
 				if (json) {
 					out.line("final JsonArray array" + field.capitalized() + " = new JsonArray();");

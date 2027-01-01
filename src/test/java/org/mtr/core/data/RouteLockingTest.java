@@ -57,7 +57,7 @@ final class RouteLockingTest {
 		MovementAuthority begin(Line line) {
 			line.findMainRoute();
 			line.siding.init();
-			assertEquals(SidingSignalingPlan.Status.PATH_BASED, line.refresh().status());
+			assertEquals(SidingSignalingPlan.SignalingMode.PATH_BASED, line.refresh().mode());
 			return simulator.trainSignaling.beginRun(line.siding, line.spawn());
 		}
 
@@ -226,7 +226,7 @@ final class RouteLockingTest {
 		assertTrue(first.tryDeparture(130, 210, 210));
 		network.second.findMainRoute();
 		network.second.siding.init();
-		assertEquals(SidingSignalingPlan.Status.SIMPLE, network.second.refresh().status());
+		assertEquals(SidingSignalingPlan.SignalingMode.SIMPLE, network.second.refresh().mode());
 		final Vehicle simple = network.second.spawn();
 		final var positions = new ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>();
 		positions.add(new Object2ObjectAVLTreeMap<>());
@@ -282,7 +282,7 @@ final class RouteLockingTest {
 		org.mtr.core.path.SidingPathFinder.generatePathDataDistances(ring, 100);
 		final VehiclePathLayout layout = VehiclePathLayout.fromCompleteSegments(departure, ring, new ObjectArrayList<>(), true);
 		simulator.pathSignals.set(new SignalLocation(node(80), Angle.E), false);
-		assertEquals(SidingSignalingPlan.Status.NO_REPEAT_BOUNDARY, SidingSignalingPlan.compile(simulator, layout, simulator.pathSignals.snapshot(true), departure.size(), layout.physicalRailCount()).status());
+		assertEquals("no_repeat_boundary", SidingSignalingPlan.compile(simulator, layout, simulator.pathSignals.snapshot(true), departure.size(), layout.physicalRailCount()).errorKey());
 		simulator.pathSignals.clear();
 		final SignalLocation signal = new SignalLocation(nodes[1], Angle.S);
 		simulator.pathSignals.set(signal, false);
@@ -456,7 +456,7 @@ final class RouteLockingTest {
 		assertTrue(first.tryDeparture(130, 210, 210));
 		network.second.findMainRoute();
 		network.second.siding.init();
-		assertEquals(SidingSignalingPlan.Status.SIMPLE, network.second.refresh().status());
+		assertEquals(SidingSignalingPlan.SignalingMode.SIMPLE, network.second.refresh().mode());
 		final Vehicle simple = network.second.spawn();
 		simple.simulate(50, null, null);
 		assertTrue(network.rail(300, 380).isPathProtected());

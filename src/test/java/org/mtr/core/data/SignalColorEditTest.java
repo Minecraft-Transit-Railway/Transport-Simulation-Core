@@ -259,7 +259,7 @@ final class SignalColorEditTest {
 		connect(sim, node(130, 0), node(310, 0));
 		SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(310, 350, false));
 		((Data) sim).setCurrentMillis(0);
-		final var train = schedule(sim, 0, 1000, 130, 350, SidingSignalingPlan.Status.SIMPLE);
+		final var train = schedule(sim, 0, 1000, 130, 350, SidingSignalingPlan.SignalingMode.SIMPLE);
 		final var target = Data.tryGet(sim.positionsToRail, node(80, 0), node(90, 0));
 		final var edit = colorEdit(target, 7, true);
 		assertTrue(canEditColors(sim, edit));

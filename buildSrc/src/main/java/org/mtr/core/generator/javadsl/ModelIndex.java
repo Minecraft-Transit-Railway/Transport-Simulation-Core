@@ -110,7 +110,7 @@ final class ModelIndex {
 			final Element member = field.source();
 			if (field.policy() == null && member.getAnnotation(Save.class) != null) throw error(member, "@Save conflicts with @NoSave");
 			if (field.policy() == SavePolicy.ALWAYS) throw error(member, "SavePolicy.ALWAYS is reserved");
-			if (field.id() && (field.policy() != SavePolicy.TRACKED || field.custom() || field.type().list() || field.type().reference() != null)) {
+			if (field.id() && (field.policy() != SavePolicy.TRACKED || field.custom() || field.type().collection() || field.type().reference() != null)) {
 				throw error(member, "Expected a saved scalar @Id");
 			}
 			if (field.custom() && (field.policy() == null || field.initial() != null || member.getAnnotation(Final.class) != null)) {

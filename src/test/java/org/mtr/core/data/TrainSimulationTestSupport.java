@@ -102,10 +102,10 @@ final class TrainSimulationTestSupport {
 	}
 
 	static Vehicle schedule(Simulator simulator, int z, long departure, int platformExit, int finalExit) {
-		return schedule(simulator, z, departure, platformExit, finalExit, SidingSignalingPlan.Status.PATH_BASED);
+		return schedule(simulator, z, departure, platformExit, finalExit, SidingSignalingPlan.SignalingMode.PATH_BASED);
 	}
 
-	static Vehicle schedule(Simulator simulator, int z, long departure, int platformExit, int finalExit, SidingSignalingPlan.Status expectedStatus) {
+	static Vehicle schedule(Simulator simulator, int z, long departure, int platformExit, int finalExit, SidingSignalingPlan.SignalingMode expectedMode) {
 		final var siding = simulator.sidings.stream().filter(s -> s.containsPos(node(0, z))).findFirst().orElseThrow();
 		final var first = simulator.platforms.stream().filter(p -> p.containsPos(node(platformExit - 40, z))).findFirst().orElseThrow();
 		final var last = simulator.platforms.stream().filter(p -> p.containsPos(node(finalExit, 0))).findFirst().orElseThrow();
@@ -116,7 +116,7 @@ final class TrainSimulationTestSupport {
 		fields.transportMode = TRAIN;
 		final Depot depot = new Depot(fields, simulator);
 		depot.setUseRealTime(true);
-		depot.setUsePathBasedSignaling(expectedStatus == SidingSignalingPlan.Status.PATH_BASED);
+		depot.setUsePathBasedSignaling(expectedMode == SidingSignalingPlan.SignalingMode.PATH_BASED);
 		((SidingCommon) siding).bindArea(depot);
 		siding.setVehicleCars(fourCarMTrainMini());
 		siding.setMaxVehicles(1);
@@ -133,7 +133,7 @@ final class TrainSimulationTestSupport {
 		siding.init();
 		siding.generateRoute(first, last, 1, 0);
 		for (int i = 0; i < 100 && siding.getSignalingPlan() == null; i++) siding.tick();
-		assertEquals(expectedStatus, siding.getSignalingPlan().status());
+		assertEquals(expectedMode, siding.getSignalingPlan().mode());
 		siding.startGeneratingDepartures();
 		assertTrue(siding.addDeparture(departure));
 		siding.simulateVehicles(50, null);

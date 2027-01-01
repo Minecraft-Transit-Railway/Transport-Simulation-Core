@@ -43,14 +43,15 @@ final class TypeScriptWriter {
 			if (field.context()) {
 				continue;
 			}
-			final boolean array = field.type().list();
 			final String key = SourceVersion.isIdentifier(field.key()) ? field.key() : quote(field.key());
 			body.append("\n\tpublic ");
-			if (array || field.fixed() && !model.editable()) {
+			if (field.type().collection() || field.fixed() && !model.editable()) {
 				body.append("readonly ");
 			}
 			body.append(key).append(field.fixed() ? ": " : "?: ").append(type(field, imports));
-			if (array) {
+			if (field.type().map()) {
+				body.append(" = {}");
+			} else if (field.type().list()) {
 				body.append("[] = []");
 			} else if (field.fixed()) {
 				final String access = key.equals(field.key()) ? "." + key : "[" + key + "]";
@@ -84,6 +85,7 @@ final class TypeScriptWriter {
 					.map(TypeScriptWriter::quote).collect(Collectors.joining(" | "));
 		}
 		return switch (type.suffix()) {
+			case "StringMap" -> "Record<string, string>";
 			case "String" -> "string";
 			case "Boolean" -> "boolean";
 			case "Int", "Long", "Double" -> "number";

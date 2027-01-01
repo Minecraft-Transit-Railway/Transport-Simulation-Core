@@ -184,6 +184,7 @@ public final class TrainSimulationState {
 	public static void restore(Simulator simulator) {
 		final List<Candidate> candidates = new ArrayList<>();
 		final Set<Depot> rejected = new HashSet<>();
+		final Map<Depot, List<ParamMessage>> invalidPaths = new LinkedHashMap<>();
 		for (final Siding siding : simulator.sidings) {
 			final Pending pending = siding.pendingRecovery;
 			if (pending == null) continue;
@@ -197,7 +198,8 @@ public final class TrainSimulationState {
 			try {
 				if (!pending.valid(siding)) {
 					siding.discardPublishedPath();
-					depot.updateGenerationStatus(simulator.getCurrentMillis(), DepotCommon.GeneratedStatus.PATH_NOT_FOUND, siding.getId(), 0);
+					invalidPaths.computeIfAbsent(depot, ignored -> new ArrayList<>()).add(
+							new ParamMessage("invalid_saved_path").with("for$siding", siding.getHexId()));
 					throw new IOException("Published path is no longer valid, refresh required");
 				}
 				if (pending.rejected) throw new IOException("Unreadable deferred train state");
@@ -208,6 +210,9 @@ public final class TrainSimulationState {
 				log.warn("Discarding saved fleet of depot {} at siding {}: {}", depot.getId(), siding.getId(), e.toString());
 			}
 		}
+		invalidPaths.forEach((depot, errors) -> depot.setGenerationResult(simulator.getCurrentMillis(),
+				depot.savedRails.stream().anyMatch(s -> s.getSignalingPlan() != null && s.getSignalingPlan().canDispatch()) ?
+						DepotCommon.GenerationResult.PARTIAL_SUCCESS : DepotCommon.GenerationResult.FAILED, errors));
 		candidates.removeIf(c -> rejected.contains(c.depot()));
 		final Map<Long, Candidate> byId = new HashMap<>();
 		for (final Candidate candidate : candidates) {

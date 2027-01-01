@@ -228,7 +228,7 @@ final class CodecPlan {
 		}
 		if (method.read && format != Format.NETWORK) {
 			for (final Field f : layout.fields) {
-				if (f.policy() == null && f.fixed() && !f.type().list() && f.initial() == null && f.source().getAnnotation(LoadDefault.class) == null) {
+				if (f.policy() == null && f.fixed() && !f.type().collection() && f.initial() == null && f.source().getAnnotation(LoadDefault.class) == null) {
 					throw index.error(f.source(), prefix + "No source for omitted final field " + f.name());
 				}
 			}

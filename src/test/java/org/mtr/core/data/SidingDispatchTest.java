@@ -263,7 +263,7 @@ final class SidingDispatchTest {
 				siding.generateRoute(line.firstPlatform, line.lastPlatform, 1, 0);
 				for (int i = 0; i < 100 && siding.getSignalingPlan() == null; i++) assertFalse(siding.tick());
 				assertNotNull(siding.getSignalingPlan());
-				assertEquals(SidingSignalingPlan.Status.PATH_BASED, siding.getSignalingPlan().status());
+				assertEquals(SidingSignalingPlan.SignalingMode.PATH_BASED, siding.getSignalingPlan().mode());
 				line.depot.savedRails.add(siding);
 				siding.simulateVehicles(50, null);
 				siding.iterateVehicles(trains::add);

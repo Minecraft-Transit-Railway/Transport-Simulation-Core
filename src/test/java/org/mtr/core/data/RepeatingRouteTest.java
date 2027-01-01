@@ -24,7 +24,7 @@ final class RepeatingRouteTest {
 	final class Circuit {
 		final Simulator sim;
 		final int platformStart;
-		final SidingSignalingPlan.Status expectedStatus;
+		final SidingSignalingPlan.SignalingMode expectedMode;
 		final Position[] nodes;
 		final Angle[] directions = {Angle.E, Angle.E, Angle.E, Angle.S, Angle.W, Angle.W, Angle.N, Angle.E, Angle.E, Angle.E};
 		final Platform platform;
@@ -35,7 +35,7 @@ final class RepeatingRouteTest {
 		Circuit(int platformLength, int... signals) {
 			sim = new Simulator("line", new String[]{"line"}, temporaryDirectory.resolve("ring" + ringTrial++), false);
 			platformStart = 240 - platformLength;
-			expectedStatus = signals.length == 0 ? SidingSignalingPlan.Status.SIMPLE : SidingSignalingPlan.Status.PATH_BASED;
+			expectedMode = signals.length == 0 ? SidingSignalingPlan.SignalingMode.SIMPLE : SidingSignalingPlan.SignalingMode.PATH_BASED;
 			nodes = new Position[]{node(240), node(295), node(500), new Position(550, 0, 50), new Position(500, 0, 100),
 					new Position(140, 0, 100), new Position(90, 0, 50), node(140), node(platformStart), node(240)};
 			for (int i = 0; i < 8; i++) placeTrack(i, 80);
@@ -131,8 +131,8 @@ final class RepeatingRouteTest {
 		}
 
 		Vehicle train(int z, long departure, boolean repeat) throws Exception {
-			final Siding siding = generateSiding(z, repeat, expectedStatus == SidingSignalingPlan.Status.PATH_BASED);
-			assertEquals(expectedStatus, siding.getSignalingPlan().status());
+			final Siding siding = generateSiding(z, repeat, expectedMode == SidingSignalingPlan.SignalingMode.PATH_BASED);
+			assertEquals(expectedMode, siding.getSignalingPlan().mode());
 			siding.startGeneratingDepartures();
 			assertTrue(siding.addDeparture(departure));
 			siding.simulateVehicles(50, null);
@@ -361,8 +361,10 @@ final class RepeatingRouteTest {
 		final Siding siding = line.generateSiding(20, true, true);
 		final var plan = siding.getSignalingPlan();
 		assertEquals(1, plan.signalPassages().size());
-		assertEquals(SidingSignalingPlan.Status.NO_REPEAT_BOUNDARY, plan.status());
-		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, siding.getArea().getLastGeneratedStatus());
+		assertEquals("no_repeat_boundary", plan.errorKey());
+		assertEquals(SidingSignalingPlan.SignalingMode.PATH_BASED, plan.mode());
+		assertEquals("no_repeat_boundary", siding.getArea().getGenerationErrors().getFirst().getKey());
+		assertEquals(DepotCommon.GenerationResult.FAILED, siding.getArea().getGenerationResult());
 		assertFalse(siding.addDeparture(1050));
 		siding.simulateVehicles(50, null);
 		final var vehicles = new ObjectArrayList<Vehicle>();

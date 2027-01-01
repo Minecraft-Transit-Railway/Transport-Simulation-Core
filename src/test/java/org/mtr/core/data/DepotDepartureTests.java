@@ -1,5 +1,6 @@
 package org.mtr.core.data;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mtr.core.simulation.Simulator;
@@ -12,10 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
 public final class DepotDepartureTests {
 
 	private Depot depot;
+	private Simulator simulator;
 
 	@BeforeEach
 	public void setUp() {
-		final Simulator simulator = new Simulator("test", new String[]{"test"}, Paths.get("build/test-data-depot"), false);
+		simulator = new Simulator("test", new String[]{"test"}, Paths.get("build/test-data-depot"), false);
 		depot = new Depot(TransportMode.TRAIN, simulator);
 		depot.setName("Test Depot");
 		depot.setCorners(new Position(-50, -50, -50), new Position(50, 50, 50));
@@ -66,8 +68,8 @@ public final class DepotDepartureTests {
 	}
 
 	@Test
-	public void testGeneratedStatusDefaults() {
-		assertEquals(Depot.GeneratedStatus.NONE, depot.getLastGeneratedStatus(), "Default generated status should be NONE");
+	public void testGenerationResultDefaults() {
+		assertEquals(Depot.GenerationResult.NONE, depot.getGenerationResult(), "Default generated status should be NONE");
 	}
 
 	@Test
@@ -81,10 +83,10 @@ public final class DepotDepartureTests {
 	}
 
 	@Test
-	public void testFinishGeneratingPathUpdatesStatus() {
-		assertEquals(Depot.GeneratedStatus.NONE, depot.getLastGeneratedStatus());
-		// finishGeneratingPath without any generating siding IDs should trigger status update
-		// (this is normally called internally, but we can verify it doesn't throw)
-		assertDoesNotThrow(() -> depot.finishGeneratingPath(0));
+	public void generationWithoutSidingsReportsOneError() {
+		Depot.generateDepots(simulator, ObjectArrayList.of(depot));
+		assertEquals(Depot.GenerationResult.FAILED, depot.getGenerationResult());
+		assertEquals(1, depot.getGenerationErrors().size());
+		assertEquals("no_sidings", depot.getGenerationErrors().getFirst().getKey());
 	}
 }

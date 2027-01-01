@@ -53,7 +53,7 @@ final class ApproachProtectionTest {
 			}
 			simulator.sync();
 			simple = line(10, approach, throat, beyond, arrival, head, speed, acceleration, deceleration);
-			assertEquals(SidingSignalingPlan.Status.SIMPLE, simple.getSignalingPlan().status());
+			assertEquals(SidingSignalingPlan.SignalingMode.SIMPLE, simple.getSignalingPlan().mode());
 			train = simple.getVehicleById(11);
 			assertNotNull(train);
 			assertEquals(head, head(), 1E-6);

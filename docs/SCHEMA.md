@@ -32,6 +32,15 @@ annotations stay off the runtime classpath.
 * Use FastUtil BooleanArrayList, IntArrayList, LongArrayList, DoubleArrayList
   or ObjectArrayList of String or another generated model. Lists have a final
   reference. A present array replaces contents in place.
+* For String keys and String values, use `Map<String, String>` (defaults to
+  `LinkedHashMap`), `LinkedHashMap`, or FastUtil `Object2ObjectArrayMap`,
+  `Object2ObjectLinkedOpenHashMap` or `Object2ObjectOpenHashMap`. Map fields
+  start empty and retain their identity when a request replaces the entries.
+  Choose an insertion-ordered implementation when order matters. OpenHashMap
+  does not promise order. Array maps are limited to 1024 entries per field
+  because building one takes quadratic time. MessagePack preserves iteration
+  order and rejects duplicate keys. JSON uses objects, which external tools
+  may reorder. The TypeScript type is `Record<string, string>`.
 * For object properties, refer to the **business class** (e.g. Position).
   `generateModelSymbols` parses the public ReaderBase constructors and enums
   from main into a separate, uncompiled dataModel source directory. It never
@@ -48,7 +57,7 @@ annotations stay off the runtime classpath.
   calls. Spec type parameters and records are outside the compatibility phase.
 * The random ID initializer is supported as `@Final long id = new java.util.Random().nextLong();`.
   It runs only when creating a new object. @Range applies to scalar values or
-  numeric list elements and @Size to list length. Neither changes runtime checks.
+  numeric list elements and @Size to collection size. Neither changes runtime checks.
 * Legacy models use the org.mtr.legacy root. Other Core modules use org.mtr.core.
 * `generateMapDtos` produces map DTOs. `generateSchemaClasses` publishes them to
   `website/src/app/entity/generated`. Use @TsEditable for editable models,

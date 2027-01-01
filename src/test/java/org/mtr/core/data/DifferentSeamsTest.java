@@ -141,7 +141,7 @@ final class DifferentSeamsTest {
 			siding.generateRoute(platform, repeat ? null : terminal, 1, 0);
 			for (int i = 0; i < 100 && siding.getSignalingPlan() == null; i++) siding.tick();
 			assertNotNull(siding.getSignalingPlan());
-			assertEquals(SidingSignalingPlan.Status.PATH_BASED, siding.getSignalingPlan().status());
+			assertEquals(SidingSignalingPlan.SignalingMode.PATH_BASED, siding.getSignalingPlan().mode());
 			siding.startGeneratingDepartures();
 			assertTrue(siding.addDeparture(departure));
 			siding.simulateVehicles(50, null);

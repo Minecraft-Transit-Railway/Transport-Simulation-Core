@@ -221,9 +221,14 @@ final class DecodeWriter {
 		final boolean json = format == JSON;
 		final boolean list = field.type().list();
 		final String element = list ? "item" : "in.get(" + java.key(field) + ")";
-		if (list) {
+		if (field.type().collection()) {
 			if (destination != Destination.EXISTING) out.line(declaration + target + " = " + java.initial(field, true) + ";");
 			else if (format == ALL_SAVED) out.line(target + ".clear();");
+			if (field.type().map()) {
+				out.line(json ? "StringMapCodec.decodeJson(" + element + ", " + target + ", " + java.jsonLocation(field) + ");"
+						: "StringMapCodec.decode(in, " + target + ");");
+				return;
+			}
 			if (json) {
 				out.open("for (int index = 0; index < array_" + field.name() + ".size(); index++)");
 				out.line("final JsonElement item = array_" + field.name() + ".get(index);");

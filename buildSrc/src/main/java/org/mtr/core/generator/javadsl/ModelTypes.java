@@ -10,6 +10,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
 import java.util.Map;
+import java.util.Set;
 
 import static org.mtr.core.generator.javadsl.SpecGenerator.error;
 
@@ -20,6 +21,8 @@ final class ModelTypes {
 			"ints.IntArrayList", "int",
 			"longs.LongArrayList", "long",
 			"doubles.DoubleArrayList", "double");
+	private static final Set<String> FASTUTIL_MAPS = Set.of(
+			"objects.Object2ObjectArrayMap", "objects.Object2ObjectLinkedOpenHashMap", "objects.Object2ObjectOpenHashMap");
 
 	private ModelTypes() {
 	}
@@ -29,6 +32,15 @@ final class ModelTypes {
 		if (type instanceof DeclaredType declared) {
 			final String raw = ((TypeElement) declared.asElement()).getQualifiedName().toString();
 			final String prefix = raw.startsWith("org.mtr.libraries.") ? "org.mtr.libraries.it.unimi.dsi.fastutil." : "it.unimi.dsi.fastutil.";
+			if (raw.equals("java.util.Map") || raw.equals("java.util.LinkedHashMap") ||
+					raw.startsWith(prefix) && FASTUTIL_MAPS.contains(raw.substring(prefix.length()))) {
+				final var arguments = declared.getTypeArguments();
+				if (arguments.size() != 2 || !arguments.stream().allMatch(t -> t.toString().equals("java.lang.String"))) {
+					throw error(trees, member, "Expected String keys and values for " + raw);
+				}
+				final String implementation = raw.equals("java.util.Map") ? "java.util.LinkedHashMap" : raw;
+				return new ValueType(declared.toString(), "StringMap", null, null, null, implementation + "<>");
+			}
 			if (raw.startsWith(prefix)) {
 				final String container = raw.substring(prefix.length());
 				if (LISTS.containsKey(container)) {

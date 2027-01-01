@@ -52,6 +52,10 @@ public final class PathSignalConfiguration {
 		snapshot = null;
 	}
 
+	public void removeNode(Position position) {
+		if (nodes.remove(position) != null) snapshot = null;
+	}
+
 	public void clear() {
 		nodes.clear();
 		snapshot = null;

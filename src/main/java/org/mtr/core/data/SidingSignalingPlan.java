@@ -2,22 +2,27 @@ package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
+import org.jspecify.annotations.Nullable;
 import org.mtr.core.simulation.Simulator;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** A read-only snapshot of real signals before selecting special route endpoints. */
-record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectImmutableList<SignalPassage> signalPassages, RouteSequence routes,
+record SidingSignalingPlan(VehiclePathLayout vehiclePath, @Nullable String errorKey, ObjectImmutableList<SignalPassage> signalPassages, @Nullable RouteSequence routes,
                            PathSignalConfiguration.Snapshot publishedSignals) {
 
-	enum Status {SIMPLE, PATH_BASED, INVALID_RAIL, NO_MAIN_ROUTE_SIGNAL, NO_REPEAT_BOUNDARY}
+	enum SignalingMode {SIMPLE, PATH_BASED}
+
+	SignalingMode mode() {
+		return publishedSignals.usePathBasedSignaling() ? SignalingMode.PATH_BASED : SignalingMode.SIMPLE;
+	}
 
 	record SignalPassage(int incomingPathIndex, SignalLocation signalLocation) {
 	}
 
 	boolean canDispatch() {
-		return status == Status.SIMPLE || status == Status.PATH_BASED;
+		return errorKey == null;
 	}
 
 	static SidingSignalingPlan compile(Simulator simulator, VehiclePathLayout vehiclePath, PathSignalConfiguration.Snapshot pathSignals,
@@ -38,7 +43,8 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 			if (rail == null || rail.getTransportMode() != TransportMode.TRAIN || rail.getSpeedLimitMetersPerMillisecond(start) <= 0 ||
 					!rail.railMath.isValid() || incoming.getEndDistance() <= incoming.getStartDistance() ||
 					outgoing != null && !end.equals(outgoing.reversePositions ? outgoing.getOrderedPosition2() : outgoing.getOrderedPosition1())) {
-				return new SidingSignalingPlan(vehiclePath, Status.INVALID_RAIL, ObjectImmutableList.of(), null, PathSignalConfiguration.Snapshot.SIMPLE);
+				return new SidingSignalingPlan(vehiclePath, "invalid_rail", ObjectImmutableList.of(), null,
+						new PathSignalConfiguration.Snapshot(pathSignals.usePathBasedSignaling(), Map.of()));
 			}
 
 			if (!pathSignals.usePathBasedSignaling()) continue;
@@ -59,13 +65,13 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, Status status, ObjectI
 				hasRepeatBoundary = true;
 			}
 		}
-		final Status status;
-		if (!pathSignals.usePathBasedSignaling()) status = Status.SIMPLE;
-		else if (vehiclePath.repeatEndIndex() > 0 && !hasRepeatBoundary) status = Status.NO_REPEAT_BOUNDARY;
-		else if (!hasMainRouteSignal) status = Status.NO_MAIN_ROUTE_SIGNAL;
-		else status = Status.PATH_BASED;
-		return new SidingSignalingPlan(vehiclePath, status, new ObjectImmutableList<>(passages),
-				status == Status.PATH_BASED ? RouteSequence.compile(simulator, vehiclePath, pathSignals.followingBySignal()) : null,
+		String errorKey = null;
+		if (pathSignals.usePathBasedSignaling()) {
+			if (vehiclePath.repeatEndIndex() > 0 && !hasRepeatBoundary) errorKey = "no_repeat_boundary";
+			else if (!hasMainRouteSignal) errorKey = "no_main_route_signal";
+		}
+		return new SidingSignalingPlan(vehiclePath, errorKey, new ObjectImmutableList<>(passages),
+				pathSignals.usePathBasedSignaling() && errorKey == null ? RouteSequence.compile(simulator, vehiclePath, pathSignals.followingBySignal()) : null,
 				new PathSignalConfiguration.Snapshot(pathSignals.usePathBasedSignaling(), java.util.Collections.unmodifiableMap(encountered)));
 	}
 }

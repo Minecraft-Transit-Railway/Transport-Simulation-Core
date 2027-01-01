@@ -12,7 +12,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.SidingPathInputTest.*;
-import static org.mtr.core.data.SidingSignalingPlan.Status.*;
+import static org.mtr.core.data.SidingSignalingPlan.SignalingMode.*;
 import static org.mtr.core.data.TransportMode.TRAIN;
 
 final class SidingSignalingPlanTest {
@@ -127,7 +127,7 @@ final class SidingSignalingPlanTest {
 		line.findMainRoute();
 		line.simulator.pathSignals.set(line.signal, false);
 		final SidingSignalingPlan plan = line.refresh();
-		assertEquals(PATH_BASED, plan.status());
+		assertEquals(PATH_BASED, plan.mode());
 		assertEquals(List.of(new SidingSignalingPlan.SignalPassage(2, line.signal)), plan.signalPassages());
 		final Vehicle vehicle = line.spawn();
 		assertFalse(vehicle.getIsOnRoute());
@@ -146,7 +146,7 @@ final class SidingSignalingPlanTest {
 		assertSame(data.immutablePath, line.spawn().getVehicleExtraData().immutablePath);
 		final SidingSignalingPlan refreshed = line.refresh();
 		assertNotSame(plan, refreshed);
-		assertEquals(SIMPLE, refreshed.status());
+		assertEquals(SIMPLE, refreshed.mode());
 		assertSame(refreshed.vehiclePath().path(), line.spawn().getVehicleExtraData().immutablePath);
 	}
 
@@ -156,7 +156,7 @@ final class SidingSignalingPlanTest {
 		line.simulator.pathSignals.set(line.signal, false);
 		line.simulator.pathSignals.set(new SignalLocation(node(130), Angle.W), false);
 		final SidingSignalingPlan plan = line.refresh();
-		assertEquals(PATH_BASED, plan.status());
+		assertEquals(PATH_BASED, plan.mode());
 		assertEquals(6, plan.signalPassages().getLast().incomingPathIndex());
 		line.siding.init();
 		assertSame(plan, line.siding.getSignalingPlan());
@@ -168,7 +168,7 @@ final class SidingSignalingPlanTest {
 		line.siding.init();
 		line.findMainRoute();
 		line.simulator.pathSignals.set(new SignalLocation(node(130), Angle.N), false);
-		assertEquals(NO_MAIN_ROUTE_SIGNAL, line.refresh().status());
+		assertEquals("no_main_route_signal", line.refresh().errorKey());
 	}
 
 	@Test void aTurnbackArrivalCountsAsARealSignalBeforeEndpointSubstitution() {
@@ -178,7 +178,7 @@ final class SidingSignalingPlanTest {
 		final SignalLocation terminal = new SignalLocation(node(210), Angle.E);
 		line.simulator.pathSignals.set(terminal, false);
 		final SidingSignalingPlan plan = line.refresh();
-		assertEquals(PATH_BASED, plan.status());
+		assertEquals(PATH_BASED, plan.mode());
 		assertEquals(List.of(new SidingSignalingPlan.SignalPassage(4, terminal)), plan.signalPassages());
 	}
 
@@ -188,7 +188,7 @@ final class SidingSignalingPlanTest {
 		line.findMainRoute();
 		line.simulator.pathSignals.set(line.signal, false);
 		final SidingSignalingPlan plan = line.refresh();
-		assertEquals(PATH_BASED, plan.status());
+		assertEquals(PATH_BASED, plan.mode());
 		assertEquals(1, plan.signalPassages().getFirst().incomingPathIndex());
 		assertEquals(130, plan.vehiclePath().path().get(1).getEndDistance(), 1E-8);
 		assertSame(plan.vehiclePath().path(), line.spawn().getVehicleExtraData().immutablePath);
@@ -199,7 +199,7 @@ final class SidingSignalingPlanTest {
 		line.siding.init();
 		line.findMainRoute();
 		line.simulator.pathSignals.set(line.signal, false);
-		assertEquals(PATH_BASED, line.refresh().status());
+		assertEquals(PATH_BASED, line.refresh().mode());
 		line.spawn();
 		final Platform unreachable = new Platform(node(600), node(650), TRAIN, line.simulator);
 		line.siding.generateRoute(unreachable, line.lastPlatform, 1, 0);
@@ -208,7 +208,7 @@ final class SidingSignalingPlanTest {
 		final Vehicle parked = line.spawn();
 		assertFalse(parked.getIsOnRoute());
 		assertEquals(1, parked.getVehicleExtraData().immutablePath.size());
-		assertEquals(PATH_BASED, line.refresh().status());
+		assertEquals(PATH_BASED, line.refresh().mode());
 	}
 
 	@Test void theSameSignalMayAppearBothBeforeAndAtTheEndOfTheRepeatedPath() {
@@ -228,7 +228,7 @@ final class SidingSignalingPlanTest {
 		for (int i = 0; i < 100 && line.siding.getSignalingPlan() == null; i++) assertFalse(line.siding.tick());
 		final SidingSignalingPlan plan = line.siding.getSignalingPlan();
 		assertNotNull(plan);
-		assertEquals(PATH_BASED, plan.status());
+		assertEquals(PATH_BASED, plan.mode());
 		final VehicleExtraData data = line.spawn().getVehicleExtraData();
 		assertSame(plan.vehiclePath().path(), data.immutablePath);
 		assertEquals(3, data.getRepeatIndex1());
@@ -247,8 +247,8 @@ final class SidingSignalingPlanTest {
 		line.findMainRoute();
 		line.depot.setUsePathBasedSignaling(false);
 		final SidingSignalingPlan plan = line.refresh();
-		assertEquals(SIMPLE, plan.status());
+		assertEquals(SIMPLE, plan.mode());
 		line.simulator.positionsToRail.get(node(130)).remove(node(180));
-		assertEquals(INVALID_RAIL, SidingSignalingPlan.compile(line.simulator, plan.vehiclePath(), line.simulator.pathSignals.snapshot(false), 2, 5).status());
+		assertEquals("invalid_rail", SidingSignalingPlan.compile(line.simulator, plan.vehiclePath(), line.simulator.pathSignals.snapshot(false), 2, 5).errorKey());
 	}
 }
