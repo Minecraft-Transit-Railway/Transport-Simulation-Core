@@ -100,7 +100,7 @@ public final class SignalModification extends SignalModificationSchema {
 			affectedByColor.forEach((color, members) -> members.forEach(rail -> rail.forgetColorGroup(color)));
 			for (final Siding siding : simulator.sidings) {
 				final SidingSignalingPlan plan = siding.getSignalingPlan();
-				if (plan != null && plan.routes() != null) plan.routes().refreshColorGroups(affected);
+				if (plan != null && plan.routes() != null) plan.routes().refreshColorGroups(simulator, affected);
 			}
 		}
 		return List.copyOf(finalColors.keySet());

@@ -199,7 +199,7 @@ final class SharedRouteTest {
 			line.putLeaderTailAt(B + offset);
 			assertEquals(offset < 0 ? before : before - 1, first.activeUseCount());
 			line.follower.simulate(1, trainPositionFrames(line.simulator), null);
-			assertEquals(C - 8, second.waitingPosition() - line.followerOffset, 1E-6);
+			assertEquals(C - 8, second.reservedRouteLimit() - line.followerOffset, 1E-6);
 			assertEquals(B + offset - 8, line.follower.getVehicleExtraData().getStoppingPoint() - line.followerOffset, 1E-6);
 		}
 	}

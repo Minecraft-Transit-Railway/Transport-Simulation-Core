@@ -134,7 +134,7 @@ final class MixedSharedRouteTest {
 
 		void assertWaiting() {
 			assertEquals(1, authority().grantedThrough());
-			assertEquals(130, authority().waitingPosition());
+			assertEquals(130, authority().reservedRouteLimit());
 			assertTrue(follower.getVehicleExtraData().getDoorMultiplier() > 0);
 			assertFalse(followerApproach.isPathProtected());
 			assertFalse(rail(180, 184).isPathProtected());

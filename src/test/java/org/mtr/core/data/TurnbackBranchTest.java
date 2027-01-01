@@ -351,7 +351,7 @@ final class TurnbackBranchTest {
 		assertFalse(authority.tryTurnback(7, 254, Double.POSITIVE_INFINITY));
 		assertFalse(authority.tryTurnback(7, 300, 254));
 		assertEquals(3, authority.grantedThrough());
-		assertEquals(214, authority.waitingPosition());
+		assertEquals(214, authority.reservedRouteLimit());
 		assertTrue(authority.tryTurnback(7, firstHead, firstHead));
 		assertEquals(5, authority.grantedThrough());
 	}

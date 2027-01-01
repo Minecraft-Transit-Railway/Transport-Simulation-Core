@@ -68,12 +68,12 @@ final class DepartureClearanceTest {
 		for (int signal : new int[]{180, 185, 186}) {
 			final Merge run = atClosingTime(signal, true, 1050);
 			assertFalse(run.doorsOpen());
-			assertEquals(signal, run.authority().waitingPosition());
+			assertEquals(signal, run.authority().reservedRouteLimit());
 			assertTrue(run.approach.isPathProtected());
 			run.advance(84);
 			assertEquals(0, readVehicleNumber(run.straight, "doorCooldown"));
 			assertTrue(run.joiningHeadPastMerge() > 0 && run.joiningHeadPastMerge() < 40);
-			assertEquals(signal, run.authority().waitingPosition());
+			assertEquals(signal, run.authority().reservedRouteLimit());
 			assertTrue(run.approach.isPathProtected());
 			assertFalse(run.doorsOpen());
 			// The head needs 178. Other trains must therefore be clear up to 186.
@@ -93,7 +93,7 @@ final class DepartureClearanceTest {
 	@Test void fullSetbackRequiresTheCommonTrackBeforeDoorsClose() throws Exception {
 		final Merge run = atClosingTime(180, false, 1050);
 		assertTrue(run.doorsOpen());
-		assertEquals(130, run.authority().waitingPosition());
+		assertEquals(130, run.authority().reservedRouteLimit());
 		assertFalse(run.approach.isPathProtected());
 		run.advance(84);
 		assertTrue(run.doorsOpen());
@@ -108,7 +108,7 @@ final class DepartureClearanceTest {
 		assertTrue(run.joiningHeadPastMerge() < 0);
 		for (int i = 0; i < 100 && run.joiningHeadPastMerge() < 2; i++) run.advance(1);
 		assertTrue(run.joiningHeadPastMerge() >= 2 && run.joiningHeadPastMerge() < 40);
-		assertEquals(180, run.authority().waitingPosition());
+		assertEquals(180, run.authority().reservedRouteLimit());
 		assertEquals(172, run.straight.getVehicleExtraData().getStoppingPoint(), 1E-6);
 	}
 
@@ -170,10 +170,10 @@ final class DepartureClearanceTest {
 		for (int junction : new int[]{184, 185, 186, 192}) {
 			final Merge run = atClosingTime(180, true, 1050, junction);
 			assertFalse(run.doorsOpen());
-			assertEquals(180, run.authority().waitingPosition());
+			assertEquals(180, run.authority().reservedRouteLimit());
 			run.advance(84);
 			assertTrue(run.joiningHeadPastMerge() > 0 && run.joiningHeadPastMerge() < 40);
-			assertEquals(180, run.authority().waitingPosition());
+			assertEquals(180, run.authority().reservedRouteLimit());
 			assertEquals(junction >= 186, run.straight.isMoving());
 		}
 	}
@@ -217,7 +217,7 @@ final class DepartureClearanceTest {
 		for (int i = 0; i < 40; i++) {
 			run.advance(1);
 			assertEquals(210, run.head());
-			assertEquals(210, run.authority().waitingPosition());
+			assertEquals(210, run.authority().reservedRouteLimit());
 			assertTrue(run.doorsOpen());
 			final var a = run.straight.getHeadPositionAndTiltAngle().position();
 			final var b = run.joining.getHeadPositionAndTiltAngle().position();
@@ -234,7 +234,7 @@ final class DepartureClearanceTest {
 		for (int departure : new int[]{15050, 17050}) {
 			final Merge run = scheduledStopAtMerge(departure, false);
 			run.advance(500);
-			assertEquals(210, run.authority().waitingPosition());
+			assertEquals(210, run.authority().reservedRouteLimit());
 			assertTrue(run.joiningHeadPastMerge() > 0 && run.joiningHeadPastMerge() < 40);
 			assertFalse(run.doorsOpen());
 			if (departure == 15050) {
@@ -284,11 +284,11 @@ final class DepartureClearanceTest {
 		final Merge run = scheduledStopAtMerge(1050, false, 8050);
 		run.advance(340);
 		assertTrue(run.doorsOpen());
-		assertEquals(210, run.authority().waitingPosition());
+		assertEquals(210, run.authority().reservedRouteLimit());
 		run.advance(100);
 		assertFalse(run.doorsOpen());
 		assertEquals(210, run.head());
-		assertEquals(292, run.authority().waitingPosition());
+		assertEquals(292, run.authority().reservedRouteLimit());
 		final var other = run.simulator.trainSignaling.authorityFor(run.joining);
 		// The second train may approach the signal but cannot enter the common rail.
 		for (int i = 0; i < 300 && run.head() < 340; i++) {
@@ -319,7 +319,7 @@ final class DepartureClearanceTest {
 				// Both ends of this step are in the last 8 m, independent of siding iteration order.
 				assertTrue(headBefore > 202 && run.head() < 210);
 				assertTrue(run.straight.isMoving());
-				assertEquals(210, run.authority().waitingPosition());
+				assertEquals(210, run.authority().reservedRouteLimit());
 				assertEquals(210, run.straight.getVehicleExtraData().getStoppingPoint(), 1E-6);
 				assertFalse(commonWasLocked);
 				assertEquals(requestedExit == 3, common.isPathProtected());

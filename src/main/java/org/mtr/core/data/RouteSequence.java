@@ -25,10 +25,10 @@ final class RouteSequence {
 	}
 
 	// Live authorities retain this sequence. The caller has excluded every active use of a touched block.
-	void refreshColorGroups(Set<Rail> affected) {
+	void refreshColorGroups(Simulator simulator, Set<Rail> affected) {
 		for (int i = 0; i < blocks.size(); i++) {
 			final RouteBlock block = blocks.get(i);
-			if (block.touches(affected)) {
+			if (block.canRefreshColorGroups(simulator, affected)) {
 				blocks.set(i, RouteBlock.index(block.endpoints, block.lastTemplateRailOrdinal, block.forcedStop, block.followingAtEntrance, block.rails));
 			}
 		}
@@ -48,9 +48,12 @@ final class RouteSequence {
 			return new RouteBlock(endpoints, ordinal, forcedStop, followingAtEntrance, allowsFollowing, rails, Map.copyOf(lastSections));
 		}
 
-		boolean touches(Set<Rail> affected) {
-			for (final Rail rail : rails) if (affected.contains(rail)) return true;
-			return false;
+		private boolean canRefreshColorGroups(Simulator simulator, Set<Rail> affected) {
+			if (Collections.disjoint(rails, affected)) return false;
+			// Reindexing through a removed rail would join current components via its old neighbors.
+			// Leave a stale block alone until its depot regenerates the path.
+			for (final Rail rail : rails) if (simulator.railIdMap.get(rail.getHexId()) != rail) return false;
+			return true;
 		}
 
 		// Arrival at a turnback or depot is unique to this run and exit number.
@@ -65,12 +68,14 @@ final class RouteSequence {
 
 		// The same directed entrance fixes the direction of every successive rail.
 		// Distances along the two siding paths can differ by an arbitrary offset.
-		boolean sameRails(RouteBlock other) {
+		boolean hasSameRailsAndResources(RouteBlock other) {
+			if (this == other) return true;
 			if (rails.size() != other.rails.size()) return false;
 			for (int i = 0; i < rails.size(); i++) {
 				if (rails.get(i) != other.rails.get(i)) return false;
 			}
-			return true;
+			// A removed connector can split a color without changing any rail along this path.
+			return lastSectionByResource.equals(other.lastSectionByResource);
 		}
 	}
 

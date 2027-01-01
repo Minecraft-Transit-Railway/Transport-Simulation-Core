@@ -163,7 +163,7 @@ final class RepeatingRouteTest {
 				if (!block.allowsFollowing()) continue;
 				for (long m = two.grantedThrough(); active(follower, m); m--) {
 					final var other = two.blockAt(m);
-					if (block.endpoints().equals(other.endpoints()) && block.sameRails(other)) return true;
+					if (block.endpoints().equals(other.endpoints()) && block.hasSameRailsAndResources(other)) return true;
 				}
 			}
 			return false;

@@ -100,7 +100,7 @@ final class SharedDepartureTest {
 		for (int i = 0; i < 740; i++) line.tick();
 		final var authority = line.authority();
 		assertEquals(1, authority.grantedThrough());
-		assertEquals(130, authority.waitingPosition());
+		assertEquals(130, authority.reservedRouteLimit());
 		assertEquals(204, line.tail(), 1E-6);
 		final var approach = Data.tryGet(line.simulator.positionsToRail, node(130, 8), node(180, 0));
 		final var otherApproach = line.rail(130, 180);
@@ -120,7 +120,7 @@ final class SharedDepartureTest {
 			line.tick();
 			assertTrue(line.departing.getVehicleExtraData().getDoorMultiplier() > 0);
 			assertEquals(1, authority.grantedThrough());
-			assertEquals(130, authority.waitingPosition());
+			assertEquals(130, authority.reservedRouteLimit());
 			assertEquals(usesBefore, authority.activeUseCount());
 			assertFalse(approach.isPathProtected());
 			assertFalse(otherApproach.isPathProtected());

@@ -116,7 +116,7 @@ final class RepeatingTurnbackTest {
 		while (line.train.completedLaps() < 4 && step++ < 10000) {
 			final boolean before = line.train.getReversed();
 			tickSimulator(line.simulator, millis);
-			assertTrue(line.head() <= line.authority().waitingPosition() + 1E-7);
+			assertTrue(line.head() <= line.authority().reservedRouteLimit() + 1E-7);
 			maxActive = Math.max(maxActive, line.authority().activeUseCount());
 			if (before != line.train.getReversed()) {
 				turns++;

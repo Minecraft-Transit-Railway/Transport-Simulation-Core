@@ -316,7 +316,7 @@ final class DepotSignalRefreshTest {
 		assertNotNull(authority);
 		assertTrue(train.isMoving());
 		assertEquals(-1, train.getDepartureIndex());
-		assertTrue(train.headPosition() <= authority.waitingPosition());
+		assertTrue(train.headPosition() <= authority.reservedRouteLimit());
 
 		driverInput(train, false, true);
 		tickSimulator(simulator, 100);

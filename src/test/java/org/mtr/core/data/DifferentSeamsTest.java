@@ -282,7 +282,7 @@ final class DifferentSeamsTest {
 						atPlatform = true;
 						arrivalTick = tick;
 						assertEquals(platformEnd, line.head(train));
-						assertEquals(platformEnd, line.authority(train).waitingPosition());
+						assertEquals(platformEnd, line.authority(train).reservedRouteLimit());
 						assertEquals(1 + 5L * visits, line.authority(train).grantedThrough());
 						visits++;
 					}

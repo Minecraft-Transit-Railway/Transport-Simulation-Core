@@ -119,7 +119,7 @@ final class TerminalApproachTest {
 			line.advanceTo(share ? 784 : 813);
 			assertEquals(share, readVehicleNumber(line.leader, "railProgress") < 510);
 			assertEquals(130, readVehicleNumber(line.follower, "railProgress"));
-			assertEquals(462, line.simulator.trainSignaling.authorityFor(line.follower).waitingPosition() - line.followerOffset, 1E-6);
+			assertEquals(462, line.simulator.trainSignaling.authorityFor(line.follower).reservedRouteLimit() - line.followerOffset, 1E-6);
 			line.advanceTo(1800);
 			assertEquals(510, readVehicleNumber(line.leader, "railProgress"));
 			assertEquals(462, readVehicleNumber(line.follower, "railProgress") - line.followerOffset, 1E-6);
@@ -161,7 +161,7 @@ final class TerminalApproachTest {
 		longer.advanceTo(784);
 		final var authority = longer.simulator.trainSignaling.authorityFor(longer.follower);
 		assertEquals(3, authority.grantedThrough());
-		assertTrue(authority.waitingPosition() >= 130 + 40 + 8);
+		assertTrue(authority.reservedRouteLimit() >= 130 + 40 + 8);
 		final Rail beyondMerge = Data.tryGet(longer.simulator.positionsToRail, node(180, 0), node(186, 0));
 		longer.advanceTo(1800);
 		// Even at a standstill two metres before A, the follower holds AB.

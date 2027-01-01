@@ -261,7 +261,7 @@ public class Vehicle extends VehicleSchema {
 			vehicleExtraData.setSpeedTarget(speed);
 			setNextStoppingIndex();
 			if (authority != null) {
-				vehicleExtraData.setStoppingPoint(Math.min(vehicleExtraData.getStoppingPoint(), authority.waitingPosition()));
+				vehicleExtraData.setStoppingPoint(Math.min(vehicleExtraData.getStoppingPoint(), authority.reservedRouteLimit()));
 			}
 
 			// Calculate deviation speed adjustment
@@ -313,7 +313,7 @@ public class Vehicle extends VehicleSchema {
 			authority = simulator.trainSignaling.beginRun(siding, this);
 			final double firstHead = railProgress + SidingCommon.ACCELERATION_DEFAULT;
 			authority.requestApproach(firstHead, nextAutomaticStop(0));
-			if (authority.waitingPosition() < firstHead) {
+			if (authority.reservedRouteLimit() < firstHead) {
 				simulator.trainSignaling.endRun(this);
 				return false;
 			}
@@ -550,7 +550,7 @@ public class Vehicle extends VehicleSchema {
 		final double plannedStop = nextPlannedStop();
 		final double stop = Double.isInfinite(plannedStop) && !isCurrentlyManual() ? nextAutomaticStop(currentIndex) : plannedStop;
 		authority.requestApproach(lookAhead, stop);
-		final double routeLimit = Math.min(stop, authority.waitingPosition());
+		final double routeLimit = Math.min(stop, authority.reservedRouteLimit());
 		return Math.min(routeLimit, followingLimit(currentIndex, routeLimit, positions));
 	}
 

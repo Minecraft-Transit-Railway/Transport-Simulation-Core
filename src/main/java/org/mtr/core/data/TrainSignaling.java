@@ -110,9 +110,13 @@ public final class TrainSignaling {
 	}
 
 	boolean canChangeColors(Set<Rail> affected) {
-		// Even a released prefix participates in the active queue's following and boundary checks.
+		// A live block may refer to a previous instance of the same physical rail, even on its released prefix.
+		final Set<String> affectedIds = new HashSet<>();
+		for (final Rail rail : affected) affectedIds.add(rail.getHexId());
 		for (final MovementAuthority authority : runs.values()) {
-			for (final RouteLockUse use : authority.activeUses) if (use.block.touches(affected)) return false;
+			for (final RouteLockUse use : authority.activeUses) {
+				for (final Rail rail : use.block.rails()) if (affectedIds.contains(rail.getHexId())) return false;
+			}
 		}
 		for (final Rail rail : affected) {
 			if (rail.hasSimpleReservation() || rail.hasManualBlockRequest() ||
@@ -129,7 +133,8 @@ public final class TrainSignaling {
 				});
 			}
 		}
-		return Collections.disjoint(affected, protectedRails);
+		for (final Rail rail : protectedRails) if (affectedIds.contains(rail.getHexId())) return false;
+		return true;
 	}
 
 	boolean hasActiveRuns() {
@@ -180,7 +185,7 @@ public final class TrainSignaling {
 			return owner.layout.railEndDistance(firstRailOrdinal() + sectionIndex, owner.vehicle.completedLaps());
 		}
 
-		private double waitingPosition(double previousLimit) {
+		private double reservedRouteLimit(double previousLimit) {
 			double limit = previousLimit;
 			for (int i = 0; i < block.rails().size(); i++) {
 				if (block.rails().get(i).isPlatform()) limit = Math.max(limit, endDistance(i));
@@ -255,13 +260,13 @@ public final class TrainSignaling {
 			final RouteLockUse use = new RouteLockUse(authority, exit, authority.routes.endingAt(exit));
 			if (use.releaseThrough(authority.committedTailPosition)) break;
 			authority.activeUses.add(use);
-			limit = use.waitingPosition(limit);
+			limit = use.reservedRouteLimit(limit);
 			if (authority.activeUses.size() > authority.routes.blocks().size()) {
 				throw new IllegalArgumentException("Grant extends beyond one circuit for vehicle " + vehicle.getId());
 			}
 		}
 		if (!(limit >= vehicle.headPosition() - 1E-7)) throw new IllegalArgumentException("Head beyond grant for vehicle " + vehicle.getId());
-		authority.waitingPosition = Math.max(limit, vehicle.headPosition());
+		authority.reservedRouteLimit = Math.max(limit, vehicle.headPosition());
 		Collections.reverse(authority.activeUses);
 		return authority;
 	}
@@ -301,7 +306,8 @@ public final class TrainSignaling {
 		private final double trainLength;
 		private final ObjectArrayList<RouteLockUse> activeUses = new ObjectArrayList<>();
 		private long grantedThrough;
-		private double waitingPosition;
+		// Includes signal setbacks and platform exceptions. Occupancy and scheduled stops can limit movement further.
+		private double reservedRouteLimit;
 		private double reportedHeadPosition;
 		// Admission sees one tail snapshot for the whole PBS phase, even for trains already simulated.
 		private double committedTailPosition;
@@ -313,7 +319,7 @@ public final class TrainSignaling {
 			routes = plan.routes();
 			layout = plan.vehiclePath();
 			trainLength = data.getTotalVehicleLength();
-			waitingPosition = reportedHeadPosition = data.getDefaultPosition();
+			reservedRouteLimit = reportedHeadPosition = data.getDefaultPosition();
 			committedTailPosition = reportedHeadPosition - trainLength;
 		}
 
@@ -321,12 +327,12 @@ public final class TrainSignaling {
 			// Change coordinates only. The admission snapshot still refers to the previous simulation step.
 			reportedHeadPosition -= layout.repeatLength();
 			committedTailPosition -= layout.repeatLength();
-			waitingPosition = reportedHeadPosition;
-			for (final RouteLockUse use : activeUses) waitingPosition = use.waitingPosition(waitingPosition);
+			reservedRouteLimit = reportedHeadPosition;
+			for (final RouteLockUse use : activeUses) reservedRouteLimit = use.reservedRouteLimit(reservedRouteLimit);
 		}
 
 		long grantedThrough() { return grantedThrough; }
-		double waitingPosition() { return waitingPosition; }
+		double reservedRouteLimit() { return reservedRouteLimit; }
 		int activeUseCount() { return activeUses.size(); }
 		Vehicle vehicle() { return vehicle; }
 		@Nullable RouteBlock blockAt(long exit) { return routes.endingAt(exit); }
@@ -351,7 +357,7 @@ public final class TrainSignaling {
 		// even if several earlier boundaries have the same usable waiting position.
 		void requestApproach(double lookAhead, double nextStop) {
 			final double target = Math.min(lookAhead, nextStop);
-			while (waitingPosition < target) {
+			while (reservedRouteLimit < target) {
 				if (!tryNextBlock()) return;
 			}
 		}
@@ -398,9 +404,9 @@ public final class TrainSignaling {
 			if (!(followingLimit >= required)) return deny(request, grantedThrough, Denial.FOLLOWING_LIMIT, null, null);
 			final boolean singleBlock = request == Request.NEXT_BLOCK;
 			// Rechecking a grant after the doors close must not acquire a second return route.
-			if (!singleBlock && waitingPosition >= required) return true;
+			if (!singleBlock && reservedRouteLimit >= required) return true;
 			final boolean turnback = request == Request.TURNBACK;
-			if (turnback && (grantedThrough == 0 || !routes.endingAt(grantedThrough).forcedStop() || waitingPosition != reportedHeadPosition)) {
+			if (turnback && (grantedThrough == 0 || !routes.endingAt(grantedThrough).forcedStop() || reservedRouteLimit != reportedHeadPosition)) {
 				return deny(request, grantedThrough, Denial.INVALID_TURNBACK, null, null);
 			}
 			final ObjectArrayList<RouteLockUse> pending = new ObjectArrayList<>();
@@ -408,7 +414,7 @@ public final class TrainSignaling {
 			final Map<ConflictResource, RouteLockUse> pendingResources = new HashMap<>();
 			RouteLockUse previous = activeUses.isEmpty() ? null : activeUses.getLast();
 			long number = grantedThrough;
-			double candidateLimit = waitingPosition;
+			double candidateLimit = reservedRouteLimit;
 			while (singleBlock || candidateLimit < required) {
 				if (number > 0 && routes.endingAt(number).forcedStop()) {
 					if (!turnback || number != grantedThrough) return deny(request, number, Denial.FORCED_STOP, null, null);
@@ -449,7 +455,7 @@ public final class TrainSignaling {
 				}
 				pending.add(use);
 				previous = use;
-				candidateLimit = use.waitingPosition(candidateLimit);
+				candidateLimit = use.reservedRouteLimit(candidateLimit);
 				if (singleBlock) break;
 			}
 
@@ -457,7 +463,7 @@ public final class TrainSignaling {
 			for (final RouteLockUse use : pending) activeRouteLocks.register(use);
 			activeUses.addAll(pending);
 			grantedThrough = number;
-			waitingPosition = candidateLimit;
+			reservedRouteLimit = candidateLimit;
 			if (observer != null) observer.granted(this, request, pending.getFirst().exitBoundarySequenceNumber);
 			return true;
 		}
@@ -474,7 +480,7 @@ public final class TrainSignaling {
 
 		// The head advances by one train length when a granted turnback takes effect.
 		void reportHeadPosition(double head) {
-			if (closed || !Double.isFinite(head) || head < reportedHeadPosition || head > waitingPosition) {
+			if (closed || !Double.isFinite(head) || head < reportedHeadPosition || head > reservedRouteLimit) {
 				throw new IllegalArgumentException("Outside the granted forward interval");
 			}
 			reportedHeadPosition = head;
@@ -518,7 +524,7 @@ public final class TrainSignaling {
 			if (!target.isEmpty()) {
 				final RouteBlock existing = target.getLast().block;
 				if (!candidate.block.allowsFollowing() || !existing.allowsFollowing()) return candidate.owner.deny(request, number, Denial.EXCLUSIVE, null, target.getLast());
-				if (!candidate.block.sameRails(existing)) return candidate.owner.deny(request, number, Denial.DIFFERENT_PATH, null, target.getLast());
+				if (!candidate.block.hasSameRailsAndResources(existing)) return candidate.owner.deny(request, number, Denial.DIFFERENT_PATH, null, target.getLast());
 				for (final RouteLockUse ahead : target) {
 					if (ahead.owner == candidate.owner) return candidate.owner.deny(request, number, Denial.ALREADY_IN_QUEUE, null, ahead);
 				}

@@ -64,7 +64,7 @@ final class RouteLockingTest {
 		MovementAuthority arrive() {
 			final MovementAuthority authority = begin(first);
 			assertTrue(authority.tryNextBlock());
-			assertEquals(130, authority.waitingPosition());
+			assertEquals(130, authority.reservedRouteLimit());
 			authority.reportHeadPosition(130);
 			return authority;
 		}
@@ -81,7 +81,7 @@ final class RouteLockingTest {
 		assertFalse(first.tryDeparture(130, 210, 210));
 		assertEquals(1, first.grantedThrough());
 		assertEquals(1, first.activeUseCount());
-		assertEquals(130, first.waitingPosition());
+		assertEquals(130, first.reservedRouteLimit());
 		assertTrue(network.rail(100, 130).isPathProtected());
 		assertFalse(network.rail(130, 140).isPathProtected());
 		assertFalse(network.rail(130, 140).hasSimpleReservation());
@@ -103,7 +103,7 @@ final class RouteLockingTest {
 		assertFalse(network.rail(140, 180).isPathProtected());
 		assertTrue(first.tryDeparture(130, 210, 210));
 		assertEquals(3, first.grantedThrough());
-		assertEquals(172, first.waitingPosition());
+		assertEquals(172, first.reservedRouteLimit());
 		assertTrue(first.tryDeparture(130, 210, 210));
 		assertEquals(3, first.activeUseCount());
 		assertTrue(network.rail(210, 300).isBlocked(SIMPLE_TRAIN, PRE_RESERVE));
@@ -184,7 +184,7 @@ final class RouteLockingTest {
 		final MovementAuthority first = network.arrive();
 		assertTrue(first.tryDeparture(130, 210, 210));
 		assertTrue(first.tryNextBlock());
-		assertEquals(210, first.waitingPosition());
+		assertEquals(210, first.reservedRouteLimit());
 		assertFalse(first.tryNextBlock());
 		first.reportHeadPosition(190);
 		assertEquals(1, first.activeUseCount());
@@ -303,7 +303,7 @@ final class RouteLockingTest {
 		// The feeder joins upstream of S. The final arc into S is already reserved.
 		final MovementAuthority run = startRing(simulator, departure, ring);
 		assertTrue(run.tryNextBlock());
-		run.reportHeadPosition(run.waitingPosition());
+		run.reportHeadPosition(run.reservedRouteLimit());
 		assertFalse(run.tryNextBlock());
 		assertEquals(1, run.grantedThrough());
 		assertFalse(Data.tryGet(simulator.positionsToRail, nodes[1], nodes[2]).isPathProtected());
@@ -482,7 +482,7 @@ final class RouteLockingTest {
 		assertFalse(network.rail(130, 134).isPathProtected());
 		assertTrue(first.tryDeparture(130, 210, 148));
 		assertEquals(5, first.grantedThrough());
-		assertEquals(172, first.waitingPosition());
+		assertEquals(172, first.reservedRouteLimit());
 		assertTrue(network.rail(130, 134).isPathProtected());
 		assertTrue(network.rail(134, 138).isPathProtected());
 		assertTrue(network.rail(138, 140).isPathProtected());
@@ -528,7 +528,7 @@ final class RouteLockingTest {
 
 	private void advanceToLimit(MovementAuthority run) {
 		assertTrue(run.tryNextBlock());
-		run.reportHeadPosition(run.waitingPosition());
+		run.reportHeadPosition(run.reservedRouteLimit());
 	}
 
 	@Test void entryAtOnlySignalCanAcquireOneEmptyCircuitButCannotRenewIt() {
@@ -562,21 +562,21 @@ final class RouteLockingTest {
 	@Test void enoughForThroughRunningCanBeTooShortForAtomicDeparture() {
 		final MovementAuthority run = ringWithSignals(25, true, true, false);
 		for (int i = 0; i < 3; i++) advanceToLimit(run);
-		final double stop = run.waitingPosition();
+		final double stop = run.reservedRouteLimit();
 		assertFalse(run.tryDeparture(stop, stop + 300, Double.POSITIVE_INFINITY));
 		assertEquals(3, run.grantedThrough());
-		assertEquals(stop, run.waitingPosition());
+		assertEquals(stop, run.reservedRouteLimit());
 		assertTrue(run.tryNextBlock());
-		assertEquals(17, run.waitingPosition() - stop, 1E-7);
+		assertEquals(17, run.reservedRouteLimit() - stop, 1E-7);
 	}
 
 	@Test void sufficientFirstArcEnablesAtomicDepartureWithoutReclaimingTheApproach() {
 		final MovementAuthority run = ringWithSignals(26, true, true, false);
 		for (int i = 0; i < 3; i++) advanceToLimit(run);
-		final double stop = run.waitingPosition();
+		final double stop = run.reservedRouteLimit();
 		assertTrue(run.tryDeparture(stop, stop + 300, Double.POSITIVE_INFINITY));
 		assertEquals(4, run.grantedThrough());
-		assertEquals(18, run.waitingPosition() - stop, 1E-7);
+		assertEquals(18, run.reservedRouteLimit() - stop, 1E-7);
 	}
 
 	@Test void continuousColorCanBeCarriedThroughAPendingBoundary() {
@@ -612,19 +612,19 @@ final class RouteLockingTest {
 		assertTrue(first.tryNextBlock());
 		assertTrue(first.tryNextBlock());
 		assertFalse(first.tryNextBlock());
-		assertEquals(130, first.waitingPosition());
+		assertEquals(130, first.reservedRouteLimit());
 	}
 
 	@Test void thirdSignalMakesAFourMetreFirstArcCompatibleWithAtomicDeparture() {
 		final MovementAuthority run = ringWithSignals(4, true, true, false, true);
 		for (int i = 0; i < 4; i++) advanceToLimit(run);
 		for (int lap = 0; lap < 10; lap++) {
-			final double stop = run.waitingPosition();
+			final double stop = run.reservedRouteLimit();
 			final long previous = run.grantedThrough();
 			assertTrue(run.tryDeparture(stop, stop + 300, Double.POSITIVE_INFINITY));
 			assertEquals(previous + 2, run.grantedThrough());
-			assertTrue(run.waitingPosition() >= stop + 18);
-			run.reportHeadPosition(run.waitingPosition());
+			assertTrue(run.reservedRouteLimit() >= stop + 18);
+			run.reportHeadPosition(run.reservedRouteLimit());
 			advanceToLimit(run);
 		}
 	}
@@ -633,11 +633,11 @@ final class RouteLockingTest {
 		final MovementAuthority run = ringWithSignals(18, true, false, false);
 		for (int i = 0; i < 3; i++) advanceToLimit(run);
 		assertTrue(run.tryNextBlock());
-		final double limit = run.waitingPosition();
+		final double limit = run.reservedRouteLimit();
 		run.reportHeadPosition(limit - 0.001);
 		assertFalse(run.tryNextBlock());
 		assertEquals(4, run.grantedThrough());
-		assertEquals(limit, run.waitingPosition());
+		assertEquals(limit, run.reservedRouteLimit());
 		run.reportHeadPosition(limit);
 		assertTrue(run.tryNextBlock());
 	}

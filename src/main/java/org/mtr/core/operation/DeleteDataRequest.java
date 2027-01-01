@@ -116,8 +116,8 @@ public final class DeleteDataRequest extends DeleteDataRequestSchema {
 	}
 
 	private static void delete(@Nullable Rail rail, ObjectArraySet<Rail> rails, String railId, ObjectArrayList<String> railsIdsToUpdate, ObjectArraySet<Position> railNodePositionsToUpdate) {
-		if (rail != null) {
-			rails.remove(rail);
+		if (rail != null && rails.remove(rail)) {
+			rail.invalidateColorGroupsBeforeRemoval();
 			railsIdsToUpdate.add(railId);
 			rail.writePositions(railNodePositionsToUpdate);
 		}

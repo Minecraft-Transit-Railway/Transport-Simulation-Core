@@ -151,10 +151,16 @@ public final class UpdateDataRequest extends UpdateDataRequestSchema {
 			return;
 		}
 		final LinkedHashSet<String> changed = new LinkedHashSet<>();
+		final ObjectArrayList<Rail> additionalUpdates = new ObjectArrayList<>();
 		for (final Rail.Request request : rails) {
+			final Rail existing = Data.tryGet(data.positionsToRail, request.position1(), request.position2());
+			if (existing != null && existing.tryApplyStyles(request)) {
+				additionalUpdates.add(existing);
+				continue;
+			}
 			final Rail rail = new Rail(request);
 			if (rail.isValid()) {
-				final Rail replacement = data.railIdMap.containsKey(rail.getHexId()) ? rail : rail.getUpdatedRailTiltAnglesFromConnections(data);
+				final Rail replacement = existing == null ? rail.getUpdatedRailTiltAnglesFromConnections(data) : rail;
 				replacement.replace(data);
 				changed.add(replacement.getHexId());
 			}
@@ -163,12 +169,11 @@ public final class UpdateDataRequest extends UpdateDataRequestSchema {
 			final Rail rail = data.railIdMap.get(modification.getHexId());
 			if (rail != null) rail.applyModification(modification);
 		}
-		final ObjectArrayList<Rail> neighbors = new ObjectArrayList<>();
 		for (final String id : changed) {
-			data.railIdMap.get(id).checkOrCreateSavedRailAndUpdateTiltAngles(data, response.getPlatforms(), sidingsToInit, neighbors);
+			data.railIdMap.get(id).checkOrCreateSavedRailAndUpdateTiltAngles(data, response.getPlatforms(), sidingsToInit, additionalUpdates);
 		}
-		// Tilt propagation can replace the same neighbor twice. Only send its final instance.
-		neighbors.forEach(rail -> changed.add(rail.getHexId()));
+		// Style edits need no tilt propagation. A batch can still replace the same rail more than once.
+		additionalUpdates.forEach(rail -> changed.add(rail.getHexId()));
 		changed.forEach(id -> response.getRails().add(data.railIdMap.get(id)));
 	}
 

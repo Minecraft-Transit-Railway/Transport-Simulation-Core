@@ -93,13 +93,13 @@ final class TrainSimulationStateTest {
 			sim.pathSignals.clear();
 			final var first = sim.trainSignaling.authorityFor(line.first);
 			final long grant = first.grantedThrough();
-			final double limit = first.waitingPosition();
+			final double limit = first.reservedRouteLimit();
 			if (drop) expected.remove(1);
 			reload(sim, drop ? siding(sim, 20) : null, false);
 			assertEquals(expected, longestQueue(sim));
 			final Vehicle leader = siding(sim, 0).getVehicleById(line.first.getId());
 			assertNotNull(leader);
-			assertEquals(limit, sim.trainSignaling.authorityFor(leader).waitingPosition(), 1E-7);
+			assertEquals(limit, sim.trainSignaling.authorityFor(leader).reservedRouteLimit(), 1E-7);
 			assertEquals(grant, sim.trainSignaling.authorityFor(leader).grantedThrough());
 			assertEquals(drop, siding(sim, 20).getVehicleById(line.second.getId()) == null);
 			for (int i = 0; i < 100; i++) tickSimulator(sim, 50);

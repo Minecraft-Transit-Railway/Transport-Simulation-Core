@@ -147,7 +147,7 @@ final class StationAuthorityTest {
 		s.tick(50);
 		assertFalse(s.open());
 		assertEquals(3, s.authority().grantedThrough());
-		assertEquals(172, s.authority().waitingPosition());
+		assertEquals(172, s.authority().reservedRouteLimit());
 		assertFalse(s.rail(180, 210).isPathProtected());
 		for (int i = 0; i < 83; i++) {
 			s.tick(50);
@@ -214,7 +214,7 @@ final class StationAuthorityTest {
 	void alreadyHeldExitChecksClearanceWithoutRequestingAnotherBlock() throws Exception {
 		final Service s = new Service(10000, 180, 210);
 		s.arrive(50);
-		assertEquals(172, s.authority().waitingPosition());
+		assertEquals(172, s.authority().reservedRouteLimit());
 		s.obstacleTail = 155.999;
 		s.advance(6000);
 		assertTrue(s.open());
@@ -232,7 +232,7 @@ final class StationAuthorityTest {
 	void signalTenMetersAfterPlatformStillCapsApproach() throws Exception {
 		final Service s = new Service(10000, 140, 180, 210);
 		s.arrive(50);
-		assertEquals(132, s.authority().waitingPosition());
+		assertEquals(132, s.authority().reservedRouteLimit());
 		assertEquals(1, s.authority().grantedThrough());
 		assertFalse(s.rail(140, 180).isPathProtected());
 		s.advance(5850);
@@ -426,7 +426,7 @@ final class StationAuthorityTest {
 		s.advance(15000);
 		assertTrue(s.open());
 		assertEquals(4, authority.grantedThrough());
-		assertEquals(210, authority.waitingPosition());
+		assertEquals(210, authority.reservedRouteLimit());
 		assertTrue(platform.isPathProtected());
 		assertFalse(s.rail(140, 180).isPathProtected());
 		assertFalse(s.train.getReversed());
@@ -438,7 +438,7 @@ final class StationAuthorityTest {
 		s.tick(50);
 		assertFalse(s.open());
 		assertEquals(6, authority.grantedThrough());
-		assertEquals(272, authority.waitingPosition());
+		assertEquals(272, authority.reservedRouteLimit());
 		assertEquals(3, authority.activeUseCount());
 		assertTrue(s.rail(140, 180).isPathProtected());
 		assertFalse(s.rail(130, 140).isPathProtected());
@@ -529,7 +529,7 @@ final class StationAuthorityTest {
 		final Service s = new Service(10000, 100, 130, 140, 180);
 		s.dispatch();
 		assertEquals(1, s.authority().grantedThrough());
-		assertEquals(92, s.authority().waitingPosition());
+		assertEquals(92, s.authority().reservedRouteLimit());
 		s.tick(50);
 		// Initial speed is almost zero. Acceleration over 5 s contributes 50 m.
 		assertTrue(s.head() < 46);
@@ -606,7 +606,7 @@ final class StationAuthorityTest {
 		s.advance(5850);
 		assertFalse(s.open());
 		assertEquals(7, s.authority().grantedThrough());
-		assertEquals(282, s.authority().waitingPosition());
+		assertEquals(282, s.authority().reservedRouteLimit());
 		assertTrue(approach.isBlocked(71, Rail.BlockReservation.PRE_RESERVE));
 		assertFalse(approach.hasSimpleReservation());
 		s.advance(4200);

@@ -1,9 +1,11 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.msgpack.core.MessagePack;
+import org.mtr.core.operation.DeleteDataRequest;
 import org.mtr.core.operation.UpdateDataRequest;
 import org.mtr.core.operation.UpdateDataResponse;
 import org.mtr.core.serializer.MessagePackReadChecks;
@@ -125,6 +127,130 @@ final class SignalColorEditTest {
 		new UpdateDataRequest().addRail(rail).addSignalModification(colorEdit(rail, 7, false)).update(sim);
 		assertSame(rail, rail(sim, 0));
 		assertTrue(rail.isBlocked(2, Rail.BlockReservation.DO_NOT_RESERVE));
+	}
+
+	@Test void styleEditsKeepLiveReservationsAndReachTheClientAndDisk() throws IOException {
+		final var sim = line();
+		final var client = new ClientData();
+		final Rail middle = rail(sim, 80);
+		assertTrue(applyColors(sim, colorEdit(rail(sim, 0), 7, true), colorEdit(middle, 7, true)));
+		assertFalse(rail(sim, 0).isBlocked(1, Rail.BlockReservation.CURRENTLY_RESERVE));
+		middle.blockRail(new LongArrayList());
+		final var styles = ObjectArrayList.of("ballast", "sleepers");
+		send(sim, client, new UpdateDataRequest().addRail(Rail.copy(middle, styles)));
+		send(sim, client, new UpdateDataRequest().addRail(middle));
+		assertSame(middle, rail(sim, 80));
+		assertSame(middle, sim.railIdMap.get(middle.getHexId()));
+		assertTrue(middle.hasManualBlockRequest());
+		assertTrue(middle.isBlocked(2, Rail.BlockReservation.DO_NOT_RESERVE));
+		assertEquals(styles, client.railIdMap.get(middle.getHexId()).getStyles());
+		sim.stop();
+		final var restored = new Simulator("line", new String[]{"line"}, world, false);
+		assertEquals(styles, rail(restored, 80).getStyles());
+		assertEquals(Set.of(7), rail(restored, 80).getSignalColors());
+	}
+
+	@Test void styleEditsPreserveActivePathProtection() throws IOException {
+		final var sim = new Simulator("line", new String[]{"line"}, world, false);
+		approach(sim, 0);
+		connect(sim, node(130, 0), node(310, 0));
+		SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(310, 350, false));
+		((Data) sim).setCurrentMillis(0);
+		schedule(sim, 0, 1000);
+		SimulatorTestSupport.step(sim, 1000);
+		final var approach = Data.tryGet(sim.positionsToRail, node(80, 0), node(90, 0));
+		assertTrue(approach.isPathProtected());
+		send(sim, new ClientData(), new UpdateDataRequest().addRail(Rail.copy(approach, ObjectArrayList.of("new"))));
+		assertSame(approach, sim.railIdMap.get(approach.getHexId()));
+		assertTrue(approach.isPathProtected());
+		assertFalse(canEditColors(sim, colorEdit(approach, 7, true)));
+	}
+
+	@Test void combinedSpeedAndStyleEditStillAppliesBothFields() throws IOException {
+		final var sim = line();
+		final var client = new ClientData();
+		final var original = rail(sim, 80);
+		final var fields = new Rail.Fields(original);
+		fields.speedLimit1 = 40;
+		final var slower = new Rail(fields);
+		send(sim, client, new UpdateDataRequest().addRail(Rail.copy(slower, ObjectArrayList.of("new")))
+				.addRail(Rail.copy(slower, ObjectArrayList.of("final"))));
+		final var updated = rail(sim, 80);
+		assertEquals(40, updated.getSpeedLimitKilometersPerHour(false));
+		assertEquals(80, updated.getSpeedLimitKilometersPerHour(true));
+		assertEquals(List.of("final"), updated.getStyles());
+		assertEquals(updated.getStyles(), client.railIdMap.get(original.getHexId()).getStyles());
+	}
+
+	@Test void replacingAnActiveRailKeepsItsResourcesAndPreventsChangingItsColors() {
+		final var sim = new Simulator("line", new String[]{"line"}, world, false);
+		approach(sim, 0);
+		connect(sim, node(130, 0), node(310, 0));
+		SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(310, 350, false));
+		final var old = Data.tryGet(sim.positionsToRail, node(80, 0), node(90, 0));
+		assertTrue(applyColors(sim, colorEdit(old, 7, true)));
+		((Data) sim).setCurrentMillis(0);
+		final var train = schedule(sim, 0, 1000);
+		SimulatorTestSupport.step(sim, 1000);
+		assertTrue(train.headPosition() < 80);
+		final var before = new HashMap<TrainSignaling.ConflictResource, Integer>();
+		old.indexRouteResources(before, 0);
+		assertEquals(2, before.size());
+		final var fields = new Rail.Fields(old);
+		fields.speedLimit1 = 40;
+		new UpdateDataRequest().addRail(new Rail(fields)).update(sim);
+		final var current = sim.railIdMap.get(old.getHexId());
+		assertNotSame(old, current);
+		assertTrue(current.isPathProtected());
+		final var after = new HashMap<TrainSignaling.ConflictResource, Integer>();
+		current.indexRouteResources(after, 0);
+		assertEquals(before, after);
+		assertFalse(applyColors(sim, colorEdit(current, 7, false)));
+	}
+
+	@Test void editingColorsDoesNotReindexAPathThroughADemolishedRail() {
+		final var sim = new Simulator("line", new String[]{"line"}, world, false);
+		approach(sim, 0);
+		connect(sim, node(130, 0), node(310, 0));
+		SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(310, 350, false));
+		((Data) sim).setCurrentMillis(0);
+		schedule(sim, 0, 1000);
+		final var routes = sim.sidings.iterator().next().getSignalingPlan().routes();
+		final var published = routes.endingAt(1);
+		final var demolished = Data.tryGet(sim.positionsToRail, node(80, 0), node(90, 0));
+		final var platform = Data.tryGet(sim.positionsToRail, node(90, 0), node(130, 0));
+		assertTrue(published.rails().containsAll(List.of(demolished, platform)));
+		new DeleteDataRequest().addRailId(demolished.getHexId()).delete(sim);
+		connect(sim, node(80, 0), node(90, 0));
+		assertTrue(applyColors(sim, colorEdit(platform, 7, true)));
+		assertSame(published, routes.endingAt(1));
+		assertEquals(Set.of(7), platform.getSignalColors());
+	}
+
+	@Test void deletingAConnectorSplitsOnlyItsOwnColorComponent() {
+		final var sim = line();
+		final var a = rail(sim, 0);
+		final var b = rail(sim, 80);
+		final var c = rail(sim, 160);
+		final var island = Data.tryGet(sim.positionsToRail, node(0, 80), node(80, 80));
+		assertTrue(applyColors(sim, colorEdit(a, 7, true), colorEdit(b, 7, true), colorEdit(c, 7, true),
+				colorEdit(a, 8, true), colorEdit(island, 7, true)));
+		final var shared = new HashMap<TrainSignaling.ConflictResource, Integer>();
+		final var isolated = new HashMap<TrainSignaling.ConflictResource, Integer>();
+		a.indexRouteResources(shared, 0);
+		c.indexRouteResources(shared, 1);
+		island.indexRouteResources(isolated, 0);
+		assertEquals(4, shared.size()); // Two tracks and two colors.
+		new DeleteDataRequest().addRailId(b.getHexId()).delete(sim);
+		final var split = new HashMap<TrainSignaling.ConflictResource, Integer>();
+		c.indexRouteResources(split, 0);
+		a.indexRouteResources(split, 1);
+		assertEquals(5, split.size());
+		split.keySet().retainAll(shared.keySet());
+		assertEquals(3, split.size()); // Both tracks and color 8 are unchanged.
+		final var unchanged = new HashMap<TrainSignaling.ConflictResource, Integer>();
+		island.indexRouteResources(unchanged, 0);
+		assertEquals(isolated, unchanged);
 	}
 
 	@Test void simpleTrainApproachAndHeadOnAnUnindexedRailAreProtected() {

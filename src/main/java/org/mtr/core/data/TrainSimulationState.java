@@ -331,7 +331,7 @@ public final class TrainSimulationState {
 				for (int i = 1; i < queue.size(); i++) {
 					final RouteLockUse ahead = queue.get(i - 1), behind = queue.get(i);
 					if (position(ahead) < 0 || position(ahead) == position(behind) || ahead.owner == behind.owner ||
-							!ahead.block.allowsFollowing() || !behind.block.allowsFollowing() || !ahead.block.sameRails(behind.block) ||
+							!ahead.block.allowsFollowing() || !behind.block.allowsFollowing() || !ahead.block.hasSameRailsAndResources(behind.block) ||
 							ahead.headFromEntrance() + 1E-7 < behind.headFromEntrance() || ahead.firstUnreleasedSection() < behind.firstUnreleasedSection()) {
 						conflict(rejected, owner(ahead), owner(behind), "incompatible shared train order");
 					}

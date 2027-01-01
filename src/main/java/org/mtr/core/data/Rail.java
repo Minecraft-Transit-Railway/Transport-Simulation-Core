@@ -437,6 +437,13 @@ public final class Rail extends RailSchema {
 		return new ObjectImmutableList<>(styles);
 	}
 
+	/** Keep the instance referenced by published routes, simple reservations and manual blocks. */
+	public boolean tryApplyStyles(Request request) {
+		// Request includes every editable field. Compare with just the proposed styles substituted.
+		if (!new Request(copy(this, request.styles())).equals(request)) return false;
+		return applyRequestFields(request);
+	}
+
 	public IntAVLTreeSet getSignalColors() {
 		final IntAVLTreeSet returnSet = new IntAVLTreeSet();
 		signalColors.forEach(color -> returnSet.add((int) color));
@@ -448,6 +455,9 @@ public final class Rail extends RailSchema {
 		final Rail previous = data.railIdMap.put(getHexId(), this);
 		if (previous != null && previous != this) {
 			copySignalColors(previous);
+			// Replacing a link preserves both endpoints and its colors. Old plans may still use its locks.
+			pathTrack = previous.pathTrack;
+			pathColorGroups = previous.pathColorGroups == null ? null : previous.pathColorGroups.clone();
 			data.rails.remove(previous);
 		}
 		data.rails.add(this);
@@ -486,6 +496,18 @@ public final class Rail extends RailSchema {
 	void setSignalColors(LongSet colors) {
 		signalColors.clear();
 		signalColors.addAll(colors);
+	}
+
+	/** Drop only the cached components that can split. Published blocks retain their lock sets. */
+	public void invalidateColorGroupsBeforeRemoval() {
+		if (pathColorGroups == null) return;
+		for (final long color : signalColors) {
+			if (!pathColorGroups.containsKey(color)) continue;
+			final Set<Rail> members = new HashSet<>();
+			members.add(this);
+			expandColorGroup(color, members);
+			for (final Rail rail : members) if (rail != this) rail.forgetColorGroup(color);
+		}
 	}
 
 	void forgetColorGroup(long color) {
