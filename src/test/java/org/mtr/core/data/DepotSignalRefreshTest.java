@@ -77,8 +77,8 @@ final class DepotSignalRefreshTest {
 		final var sidings = depot.savedRails.iterator();
 		first = sidings.next();
 		second = sidings.next();
-		simulator.pathSignals.set(ENTRANCE, true);
-		simulator.pathSignals.set(EXIT, false);
+		simulator.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.MOVING_BLOCK);
+		simulator.railNodes.setSignal(EXIT, PathSignalConfiguration.EXCLUSIVE);
 	}
 
 	private void requestRefresh() {
@@ -286,19 +286,19 @@ final class DepotSignalRefreshTest {
 	@Test
 	void disconnectingRailsKeepsAnIsolatedNodeUntilItIsExplicitlyRemoved() {
 		final Position position = EXIT.position();
-		simulator.pathSignals.set(new SignalLocation(position, Angle.W), true);
-		final var original = simulator.pathSignals.snapshot(true);
+		simulator.railNodes.setSignal(new SignalLocation(position, Angle.W), PathSignalConfiguration.MOVING_BLOCK);
+		final var original = simulator.railNodes.signalSnapshot(true);
 		final var left = Data.tryGet(simulator.positionsToRail, node(220, 0), position);
 		final var right = Data.tryGet(simulator.positionsToRail, position, node(380, 0));
 		new DeleteDataRequest().addRailId(left.getHexId()).addRailId(right.getHexId()).delete(simulator);
-		assertSame(original, simulator.pathSignals.snapshot(true));
+		assertSame(original, simulator.railNodes.signalSnapshot(true));
 		new DeleteDataRequest().addRailNodePosition(position).addRailNodePosition(position).delete(simulator);
-		assertEquals(Set.of(ENTRANCE), simulator.pathSignals.signals().keySet());
-		assertEquals(3, original.followingBySignal().size());
+		assertEquals(Set.of(ENTRANCE), simulator.railNodes.signals().keySet());
+		assertEquals(3, original.signals().size());
 		simulator.save();
 		tickSimulator(simulator, 50);
 		final Simulator reloaded = new Simulator("line", new String[]{"line"}, directory, false);
-		assertEquals(simulator.pathSignals.signals(), reloaded.pathSignals.signals());
+		assertEquals(simulator.railNodes.signals(), reloaded.railNodes.signals());
 	}
 
 	@Test
@@ -313,8 +313,8 @@ final class DepotSignalRefreshTest {
 		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
 		assertEquals(2, copy.sidings.size());
 		assertEquals(DepotCommon.GenerationResult.SUCCESSFUL, copy.depotIdMap.get(depot.getId()).getGenerationResult());
-		assertEquals(simulator.pathSignals.signals(), copy.pathSignals.signals());
-		assertEquals(Boolean.FALSE, copy.pathSignals.signals().get(EXIT));
+		assertEquals(simulator.railNodes.signals(), copy.railNodes.signals());
+		assertEquals(PathSignalConfiguration.EXCLUSIVE, copy.railNodes.signals().get(EXIT));
 		for (final Siding siding : copy.sidings) {
 			assertSharedSection(siding.getSignalingPlan(), true);
 		}
@@ -416,13 +416,13 @@ final class DepotSignalRefreshTest {
 		assertTrue(leader.getVehicleExtraData().getDoorMultiplier() < 0);
 		assertTrue(readVehicleNumber(leader, "doorCooldown") > 0);
 		first.setName("3");
-		simulator.pathSignals.clear();
+		simulator.railNodes.clearSignals();
 		depot.setUsePathBasedSignaling(false);
 		simulator.stop();
 
 		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
 		final Siding a = copy.sidingIdMap.get(first.getId()), b = copy.sidingIdMap.get(second.getId());
-		assertTrue(copy.pathSignals.signals().isEmpty());
+		assertTrue(copy.railNodes.signals().isEmpty());
 		assertFalse(a.getArea().getUsePathBasedSignaling());
 		assertSharedSection(a.getSignalingPlan(), true);
 		final Vehicle restored = onlyTrain(a);
@@ -609,7 +609,7 @@ final class DepotSignalRefreshTest {
 
 	@Test
 	void manualTractionCannotBypassAnInvalidPbsPlan() {
-		simulator.pathSignals.clear();
+		simulator.railNodes.clearSignals();
 		final Vehicle train = manualTrain();
 		assertEquals("no_main_route_signal", first.getSignalingPlan().errorKey());
 		for (int i = 0; i < 20; i++) driverInput(train, true, false);
@@ -707,7 +707,7 @@ final class DepotSignalRefreshTest {
 		finishMainRoute();
 		final var original = finish(first);
 		assertSharedSection(original, true);
-		simulator.pathSignals.clear();
+		simulator.railNodes.clearSignals();
 		assertSharedSection(finish(second), true);
 		assertSame(original, first.getSignalingPlan());
 
@@ -722,7 +722,7 @@ final class DepotSignalRefreshTest {
 	@Test
 	void changingFollowingBeforeMainRouteCompletesDoesNotAffectThisRequest() {
 		requestRefresh();
-		simulator.pathSignals.set(ENTRANCE, false);
+		simulator.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.EXCLUSIVE);
 		finishMainRoute();
 		assertSharedSection(finish(first), true);
 		assertSharedSection(finish(second), true);
@@ -738,7 +738,7 @@ final class DepotSignalRefreshTest {
 		requestRefresh();
 		finishMainRoute();
 		final var original = finish(first);
-		simulator.pathSignals.set(ENTRANCE, false);
+		simulator.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.EXCLUSIVE);
 		requestRefresh();
 		final var pendingStatus = depot.getGenerationResult();
 		for (int i = 0; i < 20; i++) assertFalse(second.tick());
@@ -830,8 +830,8 @@ final class DepotSignalRefreshTest {
 
 	@Test
 	void replacingOneSignalDoesNotRestoreItsOldPermission() {
-		simulator.pathSignals.remove(ENTRANCE);
-		simulator.pathSignals.set(ENTRANCE, false);
+		simulator.railNodes.removeSignal(ENTRANCE);
+		simulator.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.EXCLUSIVE);
 		requestRefresh();
 		finishMainRoute();
 		assertSharedSection(finish(first), false);
@@ -878,9 +878,9 @@ final class DepotSignalRefreshTest {
 		simulator.sendMessageC2S(new QueueObject<>(OperationProcessor.GENERATE_BY_DEPOT_IDS, request, null, null));
 
 		// Simulator.run is drained before the command queue, even though this edit was enqueued later.
-		simulator.run(() -> simulator.pathSignals.set(ENTRANCE, false));
+		simulator.run(() -> simulator.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.EXCLUSIVE));
 		tickSimulator(simulator, 50);
-		simulator.pathSignals.clear();
+		simulator.railNodes.clearSignals();
 		for (int i = 0; i < 100 && (first.getSignalingPlan() == null || second.getSignalingPlan() == null); i++) {
 			tickSimulator(simulator, 50);
 		}
@@ -943,9 +943,9 @@ final class DepotSignalRefreshTest {
 
 	@Test
 	void signalsOnTheFeederOrReturnCannotQualifyTheMainRoute() {
-		simulator.pathSignals.clear();
-		simulator.pathSignals.set(new SignalLocation(node(80, 0), Angle.E), true);
-		simulator.pathSignals.set(new SignalLocation(node(300, 0), Angle.W), true);
+		simulator.railNodes.clearSignals();
+		simulator.railNodes.setSignal(new SignalLocation(node(80, 0), Angle.E), PathSignalConfiguration.MOVING_BLOCK);
+		simulator.railNodes.setSignal(new SignalLocation(node(300, 0), Angle.W), PathSignalConfiguration.MOVING_BLOCK);
 		requestRefresh();
 		finishMainRoute();
 		for (Siding siding : new Siding[]{first, second}) {
@@ -957,7 +957,7 @@ final class DepotSignalRefreshTest {
 		assertEquals(DepotCommon.GenerationResult.FAILED, depot.getGenerationResult());
 
 		// The first platform rail is shared with the departure leg.
-		simulator.pathSignals.set(ENTRANCE, false);
+		simulator.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.EXCLUSIVE);
 		requestRefresh();
 		finishMainRoute();
 		assertEquals(PATH_BASED, finish(first).mode());
@@ -981,8 +981,8 @@ final class DepotSignalRefreshTest {
 		final Depot other = moveSecondSidingToNewDepot();
 		other.setUsePathBasedSignaling(true);
 		final SignalLocation end = new SignalLocation(node(380, 0), Angle.E);
-		simulator.pathSignals.set(end, false);
-		simulator.pathSignals.remove(EXIT);
+		simulator.railNodes.setSignal(end, PathSignalConfiguration.EXCLUSIVE);
+		simulator.railNodes.removeSignal(EXIT);
 		Depot.generateDepots(simulator, ObjectArrayList.of(depot, other));
 		for (int i = 0; i < 20; i++) other.tick();
 		finishMainRoute();
@@ -1000,7 +1000,7 @@ final class DepotSignalRefreshTest {
 		final var authority = simulator.trainSignaling.authorityFor(train);
 		assertNotNull(authority);
 
-		simulator.pathSignals.set(EXIT, true);
+		simulator.railNodes.setSignal(EXIT, PathSignalConfiguration.MOVING_BLOCK);
 		Depot.generateDepots(simulator, ObjectArrayList.of(other));
 		for (int i = 0; i < 20; i++) other.tick();
 		assertNull(second.getSignalingPlan());
@@ -1009,7 +1009,7 @@ final class DepotSignalRefreshTest {
 		assertSame(authority, simulator.trainSignaling.authorityFor(train));
 
 		Depot.generateDepots(simulator, ObjectArrayList.of(depot, other));
-		simulator.pathSignals.remove(EXIT); // Neither pending search should see this edit.
+		simulator.railNodes.removeSignal(EXIT); // Neither pending search should see this edit.
 		for (int i = 0; i < 20; i++) other.tick();
 		finishMainRoute();
 		assertNull(simulator.trainSignaling.authorityFor(train));
@@ -1024,7 +1024,7 @@ final class DepotSignalRefreshTest {
 		Depot.generateDepots(simulator, ObjectArrayList.of(simple, depot));
 		simple.setUsePathBasedSignaling(true);
 		depot.setUsePathBasedSignaling(false);
-		simulator.pathSignals.clear();
+		simulator.railNodes.clearSignals();
 		for (int i = 0; i < 20; i++) simple.tick();
 		finishMainRoute();
 		assertEquals(SIMPLE, finish(second).mode());
@@ -1039,7 +1039,7 @@ final class DepotSignalRefreshTest {
 		assertSharedSection(finish(first), true);
 		final var sim = simulator;
 		final Rail left = Data.tryGet(sim.positionsToRail, node(220, 0), node(300, 0));
-		sim.pathSignals.set(ENTRANCE, false);
+		sim.railNodes.setSignal(ENTRANCE, PathSignalConfiguration.EXCLUSIVE);
 		assertTrue(applyColors(sim, colorEdit(left, 7, true)));
 		assertSharedSection(finish(second), true);
 		assertSharedSection(first.getSignalingPlan(), true);

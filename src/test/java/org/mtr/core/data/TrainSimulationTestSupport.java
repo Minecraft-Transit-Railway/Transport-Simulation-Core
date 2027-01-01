@@ -90,7 +90,7 @@ final class TrainSimulationTestSupport {
 		connect(simulator, node(80, z), node(platformExit - 40, z));
 		place(simulator, Rail.newPlatformRail(node(platformExit - 40, z), Angle.E, node(platformExit, z), Angle.W, Rail.Shape.QUADRATIC,
 				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(), TRAIN));
-		simulator.pathSignals.set(new SignalLocation(node(platformExit, z), Angle.E), false);
+		simulator.railNodes.setSignal(new SignalLocation(node(platformExit, z), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 	}
 
 	static Vehicle schedule(Simulator simulator, int z, long departure) {

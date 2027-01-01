@@ -78,7 +78,7 @@ final class DifferentSeamsTest {
 			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(920, 960, false));
 			for (int i : stopBeyondSeam ? new int[]{5, 6, 7, 9, 11} : platformStart < 520 ? new int[]{3, 4, 6, 7, 9, 11} : new int[]{3, 6, 7, 9, 11}) {
 				final SignalLocation signal = new SignalLocation(nodes[i], directions[i]);
-				sim.pathSignals.set(signal, true);
+				sim.railNodes.setSignal(signal, PathSignalConfiguration.MOVING_BLOCK);
 			}
 			final var color = new SignalModification(nodes[blockedIndex], nodes[blockedIndex + 1], false);
 			color.putColorToAdd(11);

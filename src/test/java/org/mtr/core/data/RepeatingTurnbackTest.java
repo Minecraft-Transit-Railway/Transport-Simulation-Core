@@ -40,7 +40,7 @@ final class RepeatingTurnbackTest {
 				rail(460, 520).applyModification(color);
 			}
 			for (Angle direction : new Angle[]{Angle.E, Angle.W}) {
-				simulator.pathSignals.set(new SignalLocation(node(340, 0), direction), true);
+				simulator.railNodes.setSignal(new SignalLocation(node(340, 0), direction), PathSignalConfiguration.MOVING_BLOCK);
 			}
 			final Route route = new Route(TRAIN, simulator);
 			for (int x : turnAtSeam ? new int[]{520, 180, 520} : new int[]{180, 520, 180}) {

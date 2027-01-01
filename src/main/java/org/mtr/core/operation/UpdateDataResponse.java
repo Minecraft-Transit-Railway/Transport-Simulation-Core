@@ -13,6 +13,8 @@ import java.io.IOException;
 public final class UpdateDataResponse extends UpdateDataResponseSchema {
 
 	private final Data data;
+	// Only the server callback knows the initiating player. This is never part of the broadcast.
+	private @Nullable ParamMessage rejection;
 
 	public UpdateDataResponse(Data data) {
 		this.data = data;
@@ -26,6 +28,15 @@ public final class UpdateDataResponse extends UpdateDataResponseSchema {
 	public UpdateDataResponse(MessageUnpacker in, Data data) throws IOException {
 		super(in, data);
 		this.data = data;
+	}
+
+	UpdateDataResponse reject(ParamMessage reason) {
+		rejection = reason;
+		return this;
+	}
+
+	public @Nullable ParamMessage getRejection() {
+		return rejection;
 	}
 
 	public void write() {

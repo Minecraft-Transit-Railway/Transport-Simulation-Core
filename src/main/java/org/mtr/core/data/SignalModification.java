@@ -59,25 +59,37 @@ public final class SignalModification extends SignalModificationSchema {
 		colors.addAll(signalColorsAdd);
 	}
 
+	/** An empty change list is a successful no-op unless the edit was rejected. */
+	public record EditResult(List<Rail> changedRails, @Nullable ParamMessage rejection) {
+		private static EditResult rejected(String key) {
+			return new EditResult(List.of(), new ParamMessage(key));
+		}
+	}
+
 	/** Advisory only. Run on the simulator thread, just like tryApply. */
 	public static boolean canApply(Simulator simulator, List<SignalModification> edits) {
-		return evaluate(simulator, edits, false) != null;
+		return evaluate(simulator, edits, false).rejection() == null;
 	}
 
 	/** Recheck on the simulation thread. Null rejects the entire batch, an empty list is a successful no-op. */
 	public static @Nullable List<Rail> tryApply(Simulator simulator, List<SignalModification> edits) {
+		final EditResult result = applyWithResult(simulator, edits);
+		return result.rejection() == null ? result.changedRails() : null;
+	}
+
+	public static EditResult applyWithResult(Simulator simulator, List<SignalModification> edits) {
 		return evaluate(simulator, edits, true);
 	}
 
-	private static @Nullable List<Rail> evaluate(Simulator simulator, List<SignalModification> edits, boolean commit) {
+	private static EditResult evaluate(Simulator simulator, List<SignalModification> edits, boolean commit) {
 		final Map<Rail, LongSet> finalColors = new LinkedHashMap<>();
 		for (final SignalModification edit : edits) {
 			final Rail rail = simulator.railIdMap.get(edit.getHexId());
-			if (rail == null || !edit.matchesPositions(rail)) return null;
+			if (rail == null || !edit.matchesPositions(rail)) return EditResult.rejected("rail_not_found_action");
 			edit.applyTo(finalColors.computeIfAbsent(rail, Rail::signalColorSet));
 		}
 		finalColors.entrySet().removeIf(entry -> entry.getKey().hasSameSignalColors(entry.getValue()));
-		if (finalColors.isEmpty()) return List.of();
+		if (finalColors.isEmpty()) return new EditResult(List.of(), null);
 
 		final Map<Long, Set<Rail>> affectedByColor = new HashMap<>();
 		finalColors.forEach((rail, after) -> {
@@ -94,7 +106,7 @@ public final class SignalModification extends SignalModificationSchema {
 			Rail.expandColorGroup(color, members);
 			affected.addAll(members);
 		});
-		if (!simulator.trainSignaling.canChangeColors(affected)) return null;
+		if (!simulator.trainSignaling.canChangeColors(affected)) return EditResult.rejected("signal_group_busy");
 		if (commit) {
 			finalColors.forEach(Rail::setSignalColors);
 			affectedByColor.forEach((color, members) -> members.forEach(rail -> rail.forgetColorGroup(color)));
@@ -103,7 +115,7 @@ public final class SignalModification extends SignalModificationSchema {
 				if (plan != null && plan.routes() != null) plan.routes().refreshColorGroups(simulator, affected);
 			}
 		}
-		return List.copyOf(finalColors.keySet());
+		return new EditResult(List.copyOf(finalColors.keySet()), null);
 	}
 
 	public void putColorToAdd(int color) {

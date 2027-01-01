@@ -13,7 +13,6 @@ import org.mtr.core.simulation.Simulator;
 
 import java.io.IOException;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.ToLongFunction;
@@ -86,14 +85,14 @@ public final class UpdateDataRequest extends UpdateDataRequestSchema {
 		final UpdateDataResponse response = new UpdateDataResponse(data);
 		if (!signalModifications.isEmpty()) {
 			if (rails.isEmpty()) {
-				final List<Rail> changedRails = SignalModification.tryApply(data, signalModifications);
-				if (changedRails == null) return response;
-				response.getRails().addAll(changedRails);
+				final var result = SignalModification.applyWithResult(data, signalModifications);
+				if (result.rejection() != null) return response.reject(result.rejection());
+				response.getRails().addAll(result.changedRails());
 				// Color edits cannot change track geometry, saved rails, adjacency or object identities.
 				if (stations.isEmpty() && platforms.isEmpty() && sidings.isEmpty() && routes.isEmpty() &&
 						depots.isEmpty() && homes.isEmpty() && landmarks.isEmpty() && lifts.isEmpty()) return response;
 			} else if (!isSeparateConstruction(data)) {
-				return response;
+				return response.reject(new ParamMessage("signal_edit_requires_separate_request"));
 			}
 		}
 		apply(stations, Station.Request::id, data.stationIdMap, data.stations,

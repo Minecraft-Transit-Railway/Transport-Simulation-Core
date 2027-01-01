@@ -49,7 +49,7 @@ final class RepeatingRouteTest {
 			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(620, 660, false));
 			for (int i : signals) {
 				final SignalLocation signal = new SignalLocation(nodes[i], directions[i]);
-				sim.pathSignals.set(signal, true);
+				sim.railNodes.setSignal(signal, PathSignalConfiguration.MOVING_BLOCK);
 			}
 			double distance = 0;
 			for (int i = 0; i < 9; i++) distance += rail(i).railMath.getLength();
@@ -66,7 +66,7 @@ final class RepeatingRouteTest {
 		// These spacing tests need a fixed obstruction beyond the seam, even in busy traffic.
 		void makeExitExclusive() {
 			color(1);
-			sim.pathSignals.set(new SignalLocation(nodes[1], directions[1]), false);
+			sim.railNodes.setSignal(new SignalLocation(nodes[1], directions[1]), PathSignalConfiguration.EXCLUSIVE);
 		}
 
 		void color(int index) {
@@ -177,7 +177,7 @@ final class RepeatingRouteTest {
 			TrainSimulationTestSupport.connect(sim, new Position(130, 0, -40), node(1080));
 			SidingPathInputTest.place(sim, SidingPathInputTest.savedRail(1080, 1120, false));
 			TrainSimulationTestSupport.connect(sim, start, from);
-			sim.pathSignals.set(new SignalLocation(end, Angle.E), false);
+			sim.railNodes.setSignal(new SignalLocation(end, Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			for (Position[] pair : new Position[][]{{start, end}, {start, from}, {from, to}}) {
 				final SignalModification color = new SignalModification(pair[0], pair[1], false);
 				color.putColorToAdd(7);
@@ -357,7 +357,7 @@ final class RepeatingRouteTest {
 
 	@Test void aFeederSignalCannotDispatchAnUnsignaledRepeat() throws Exception {
 		final Circuit line = new Circuit(40);
-		line.sim.pathSignals.set(new SignalLocation(new Position(80, 0, 20), Angle.E), false);
+		line.sim.railNodes.setSignal(new SignalLocation(new Position(80, 0, 20), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 		final Siding siding = line.generateSiding(20, true, true);
 		final var plan = siding.getSignalingPlan();
 		assertEquals(1, plan.signalPassages().size());

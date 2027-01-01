@@ -50,7 +50,7 @@ final class DepartureClearanceTest {
 		connect(simulator, node(130, 20), node(junction, 0));
 		connect(simulator, node(junction, 0), node(300, 0));
 		place(simulator, SidingPathInputTest.savedRail(300, 350, false));
-		simulator.pathSignals.set(new SignalLocation(node(signal, 0), Angle.E), false);
+		simulator.railNodes.setSignal(new SignalLocation(node(signal, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 		((Data) simulator).setCurrentMillis(1000);
 		final Vehicle joining = schedule(simulator, 20, joiningDeparture);
 		final Vehicle straight = schedule(simulator, 0, 7050);
@@ -129,12 +129,12 @@ final class DepartureClearanceTest {
 				approach(simulator, z);
 				connect(simulator, node(130, z), node(190, z));
 				connect(simulator, node(190, z), node(250, 0));
-				if (previous) simulator.pathSignals.set(new SignalLocation(node(190, z), Angle.E), false);
+				if (previous) simulator.railNodes.setSignal(new SignalLocation(node(190, z), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			}
-			if (!previous) simulator.pathSignals.set(new SignalLocation(node(250, 0), Angle.E), false);
+			if (!previous) simulator.railNodes.setSignal(new SignalLocation(node(250, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			connect(simulator, node(250, 0), node(300, 0));
 			place(simulator, SidingPathInputTest.savedRail(300, 350, false));
-			simulator.pathSignals.set(new SignalLocation(node(300, 0), Angle.E), false);
+			simulator.railNodes.setSignal(new SignalLocation(node(300, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			((Data) simulator).setCurrentMillis(1000);
 			final Rail commonTrack = Data.tryGet(simulator.positionsToRail, node(250, 0), node(300, 0));
 			color(simulator, node(250, 0), node(300, 0), 5);
@@ -190,7 +190,7 @@ final class DepartureClearanceTest {
 		connect(simulator, node(130, 20), node(210, 0));
 		connect(simulator, node(210, 0), node(300, 0));
 		place(simulator, SidingPathInputTest.savedRail(300, 350, false));
-		simulator.pathSignals.set(new SignalLocation(node(300, 0), Angle.E), false);
+		simulator.railNodes.setSignal(new SignalLocation(node(300, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 		color(simulator, node(210, 0), node(300, 0), 5);
 		if (protectApproaches) {
 			color(simulator, node(170, 0), node(210, 0), 6);

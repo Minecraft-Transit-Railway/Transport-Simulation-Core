@@ -34,7 +34,7 @@ import java.util.function.Predicate;
 public class Simulator extends Data implements Utilities {
 
 	public final TrainSignaling trainSignaling = new TrainSignaling(this);
-	public final PathSignalConfiguration pathSignals = new PathSignalConfiguration();
+	public final RailNodeConfiguration railNodes = new RailNodeConfiguration();
 	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
 	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
 	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();

@@ -21,7 +21,7 @@ final class RailNodeTest {
 		for (int x : horizontal) {
 			for (int y : new int[]{-2048, -1, 0, 1, 2047}) {
 				for (int z : horizontal) {
-					final var node = new RailNode(new Position(x, y, z), Map.of(Angle.E, true, Angle.W, false));
+					final var node = new RailNode(new Position(x, y, z), Map.of(Angle.E, PathSignalConfiguration.MOVING_BLOCK, Angle.W, PathSignalConfiguration.EXCLUSIVE));
 					assertTrue(keys.add(node.getHexId()));
 					try (final var out = MessagePack.newDefaultBufferPacker()) {
 						node.encode(out);
@@ -55,53 +55,53 @@ final class RailNodeTest {
 
 	@Test
 	void editsRejectAliasingCoordinatesWithoutChangingExistingSignals() {
-		final var settings = new PathSignalConfiguration();
-		settings.set(new SignalLocation(Position.ZERO, Angle.E), false);
-		final var saved = settings.snapshot(true);
+		final var settings = new RailNodeConfiguration();
+		settings.setSignal(new SignalLocation(Position.ZERO, Angle.E), PathSignalConfiguration.EXCLUSIVE);
+		final var saved = settings.signalSnapshot(true);
 		for (Position invalid : new Position[]{
 				new Position(-LIMIT - 1, 0, 0), new Position(LIMIT, 0, 0),
 				new Position(0, -2049, 0), new Position(0, 2048, 0),
 				new Position(0, 0, -LIMIT - 1), new Position(0, 0, LIMIT),
 				new Position(0, 0, 2L * LIMIT)
 		}) {
-			assertThrows(IllegalArgumentException.class, () -> settings.set(new SignalLocation(invalid, Angle.E), true));
+			assertThrows(IllegalArgumentException.class, () -> settings.setSignal(new SignalLocation(invalid, Angle.E), PathSignalConfiguration.MOVING_BLOCK));
 		}
-		assertSame(saved, settings.snapshot(true));
+		assertSame(saved, settings.signalSnapshot(true));
 		assertEquals(1, settings.nodes().size());
 	}
 
 	@Test
 	void sparseEditsPreservePublishedViewsAndExclusiveSignals() {
-		final var settings = new PathSignalConfiguration();
+		final var settings = new RailNodeConfiguration();
 		final var rows = settings.nodes();
 		final var east = new SignalLocation(Position.ZERO, Angle.E);
 		final var west = new SignalLocation(Position.ZERO, Angle.W);
 		final var empty = new RailNode(Position.ZERO, Map.of());
 		assertTrue(empty.isValid());
 		settings.addNode(empty);
-		settings.remove(east);
+		settings.removeSignal(east);
 		assertTrue(settings.signals().isEmpty());
 		assertTrue(rows.isEmpty());
 
-		settings.set(east, false);
-		final var exclusive = settings.snapshot(true);
-		settings.set(east, false);
-		assertSame(exclusive, settings.snapshot(true));
-		settings.set(west, true);
-		assertEquals(Map.of(east, false), exclusive.followingBySignal());
-		assertEquals(Map.of(east, false, west, true), settings.signals());
-		assertTrue(settings.snapshot(false).followingBySignal().isEmpty());
+		settings.setSignal(east, PathSignalConfiguration.EXCLUSIVE);
+		final var exclusive = settings.signalSnapshot(true);
+		settings.setSignal(east, new PathSignalConfiguration(false));
+		assertSame(exclusive, settings.signalSnapshot(true));
+		settings.setSignal(west, PathSignalConfiguration.MOVING_BLOCK);
+		assertEquals(Map.of(east, PathSignalConfiguration.EXCLUSIVE), exclusive.signals());
+		assertEquals(Map.of(east, PathSignalConfiguration.EXCLUSIVE, west, PathSignalConfiguration.MOVING_BLOCK), settings.signals());
+		assertTrue(settings.signalSnapshot(false).signals().isEmpty());
 		assertEquals(1, rows.size());
 		final var node = rows.iterator().next();
 		assertThrows(UnsupportedOperationException.class, () -> node.signals().clear());
 		assertThrows(UnsupportedOperationException.class, rows::clear);
 		assertThrows(IllegalArgumentException.class, () -> settings.addNode(node));
-		settings.remove(west);
-		assertEquals(Map.of(east, false), settings.signals());
-		settings.remove(east);
+		settings.removeSignal(west);
+		assertEquals(Map.of(east, PathSignalConfiguration.EXCLUSIVE), settings.signals());
+		settings.removeSignal(east);
 		assertTrue(rows.isEmpty());
 		settings.addNode(node);
-		assertEquals(Map.of(east, false, west, true), settings.signals());
+		assertEquals(Map.of(east, PathSignalConfiguration.EXCLUSIVE, west, PathSignalConfiguration.MOVING_BLOCK), settings.signals());
 	}
 
 	@Test

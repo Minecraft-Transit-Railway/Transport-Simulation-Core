@@ -39,7 +39,7 @@ final class ColorSharingTest {
 			place(simulator, SidingPathInputTest.savedRail(760, 800, false));
 			for (int x : new int[]{A, B, C}) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.set(signal, x != C);
+				simulator.railNodes.setSignal(signal, new PathSignalConfiguration(x != C));
 			}
 			color(9, C, 760);
 			color(10, 530, C);
@@ -50,7 +50,7 @@ final class ColorSharingTest {
 			connect(simulator, node(530, 20), node(690, 20));
 			connect(simulator, node(690, 20), node(810, 0));
 			place(simulator, SidingPathInputTest.savedRail(810, 850, false));
-			simulator.pathSignals.set(new SignalLocation(node(690, 20), Angle.E), false);
+			simulator.railNodes.setSignal(new SignalLocation(node(690, 20), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 		}
 
 		void dummy(int from, int to) {
@@ -184,7 +184,7 @@ final class ColorSharingTest {
 			line.color(7, 330, end);
 			line.dummy(330, B);
 			line.color(7, B, 530);
-			if (!share) line.simulator.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), false);
+			if (!share) line.simulator.railNodes.setSignal(new SignalLocation(node(A, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			line.start(800);
 			line.advanceTo(1300);
 			if (share && end == 355) {
@@ -245,7 +245,7 @@ final class ColorSharingTest {
 		final var dummy = line.rail(270, 390);
 		final var routes = sim.sidings.iterator().next().getSignalingPlan().routes();
 		assertFalse(routes.endingAt(3).allowsFollowing());
-		sim.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), false);
+		sim.railNodes.setSignal(new SignalLocation(node(A, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 		assertTrue(applyColors(sim, colorEdit(dummy, 7, false)));
 		assertTrue(routes.endingAt(3).allowsFollowing());
 		line.advanceTo(600);

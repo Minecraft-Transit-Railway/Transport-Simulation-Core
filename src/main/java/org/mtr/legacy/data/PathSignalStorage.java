@@ -1,6 +1,7 @@
 package org.mtr.legacy.data;
 
 import org.msgpack.core.MessageUnpacker;
+import org.mtr.core.data.PathSignalConfiguration;
 import org.mtr.core.data.Position;
 import org.mtr.core.data.RailNode;
 import org.mtr.core.serializer.MessagePackReadChecks;
@@ -30,13 +31,13 @@ final class PathSignalStorage {
 			final int version = in.unpackInt();
 			if (version != 1) throw new IOException("Unsupported path signal version " + version);
 			final int count = MessagePackReadChecks.readArraySize(in);
-			final Map<Position, Map<Angle, Boolean>> loaded = new LinkedHashMap<>();
+			final Map<Position, Map<Angle, PathSignalConfiguration>> loaded = new LinkedHashMap<>();
 			for (int i = 0; i < count; i++) {
 				MessagePackReadChecks.expectArray(in, 5);
 				final Position node = new Position(in.unpackLong(), in.unpackLong(), in.unpackLong());
 				final Angle direction = Angle.valueOf(in.unpackString());
 				final var signals = loaded.computeIfAbsent(node, key -> new EnumMap<>(Angle.class));
-				if (signals.put(direction, in.unpackBoolean()) != null) throw new IOException("Duplicate signal " + node + " " + direction);
+				if (signals.put(direction, new PathSignalConfiguration(in.unpackBoolean())) != null) throw new IOException("Duplicate signal " + node + " " + direction);
 			}
 			MessagePackReadChecks.requireEnd(in);
 			final var result = new ArrayList<RailNode>(loaded.size());

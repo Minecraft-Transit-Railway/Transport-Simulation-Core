@@ -44,16 +44,16 @@ final class RouteBoundaryChangeTest {
 			}
 			place(simulator, savedRail(1160, 1200, false));
 			((Data) simulator).setCurrentMillis(1000);
-			for (int x : new int[]{A, B, C}) simulator.pathSignals.set(new SignalLocation(node(x, 0), Angle.E), x != C);
+			for (int x : new int[]{A, B, C}) simulator.railNodes.setSignal(new SignalLocation(node(x, 0), Angle.E), new PathSignalConfiguration(x != C));
 			final SignalLocation boundary = new SignalLocation(node(X, 0), Angle.E);
-			if (removeBoundary) simulator.pathSignals.set(boundary, true);
+			if (removeBoundary) simulator.railNodes.setSignal(boundary, PathSignalConfiguration.MOVING_BLOCK);
 			first = schedule(simulator, 0, 1050, 130, 1200);
-			if (removeBoundary) simulator.pathSignals.remove(boundary);
-			else simulator.pathSignals.set(boundary, true);
+			if (removeBoundary) simulator.railNodes.removeSignal(boundary);
+			else simulator.railNodes.setSignal(boundary, PathSignalConfiguration.MOVING_BLOCK);
 			second = schedule(simulator, 20, 5050, 130, 1200);
 			if (thirdUsesOriginalPlan) {
-				if (removeBoundary) simulator.pathSignals.set(boundary, true);
-				else simulator.pathSignals.remove(boundary);
+				if (removeBoundary) simulator.railNodes.setSignal(boundary, PathSignalConfiguration.MOVING_BLOCK);
+				else simulator.railNodes.removeSignal(boundary);
 			}
 			third = schedule(simulator, 40, 9050, 130, 1200);
 			secondOffset = offset(second);

@@ -90,7 +90,7 @@ final class TrainSimulationStateTest {
 				siding.getArea().getRealTimeDepartures().add(siding.timetableOffset(0));
 				siding.getArea().setUsePathBasedSignaling(false);
 			}
-			sim.pathSignals.clear();
+			sim.railNodes.clearSignals();
 			final var first = sim.trainSignaling.authorityFor(line.first);
 			final long grant = first.grantedThrough();
 			final double limit = first.reservedRouteLimit();
@@ -133,7 +133,7 @@ final class TrainSimulationStateTest {
 		final var sim = new Simulator("line", new String[]{"line"}, directory, false);
 		final var pbs = new SidingSignalingPlanTest.Line(sim, 0, 80, false, false);
 		final var simple = new SidingSignalingPlanTest.Line(sim, 300, 80, false, false);
-		sim.pathSignals.set(pbs.signal, true);
+		sim.railNodes.setSignal(pbs.signal, PathSignalConfiguration.MOVING_BLOCK);
 		simple.depot.setUsePathBasedSignaling(false);
 		for (final var service : List.of(pbs, simple)) {
 			service.findMainRoute();

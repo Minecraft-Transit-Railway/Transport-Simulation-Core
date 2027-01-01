@@ -63,8 +63,8 @@ final class ApproachProtectionTest {
 			adjustment.setDouble(train, 1);
 			assertEquals(80, train.getVehicleExtraData().immutablePath.getFirst().getSpeedLimitKilometersPerHour());
 			train.initVehiclePositions(positions.getLast());
-			simulator.pathSignals.set(new SignalLocation(node(100), Angle.E), false);
-			simulator.pathSignals.set(new SignalLocation(conflict.getPosition2(), remoteColor ? Angle.S : Angle.E), false);
+			simulator.railNodes.setSignal(new SignalLocation(node(100), Angle.E), PathSignalConfiguration.EXCLUSIVE);
+			simulator.railNodes.setSignal(new SignalLocation(conflict.getPosition2(), remoteColor ? Angle.S : Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			pbs = line(20, branch, conflict, branchExit, branchArrival, 0, 0, 0.000004, 0.000004);
 			pbs.simulateVehicles(50, null);
 			final ObjectArrayList<Vehicle> vehicles = new ObjectArrayList<>();
@@ -336,7 +336,7 @@ final class ApproachProtectionTest {
 	void previouslyPublishedPlanStillAppliesBeforeFirstPbsRun() throws Exception {
 		final Junction j = new Junction(false, 91, .018, .000004, .000004, false);
 		j.simulator.trainSignaling.endRun(j.routeTrain);
-		j.simulator.pathSignals.clear();
+		j.simulator.railNodes.clearSignals();
 		j.tick(1000, false, false);
 		assertFalse(j.recorded());
 		final var newRun = j.simulator.trainSignaling.beginRun(j.pbs, j.routeTrain);

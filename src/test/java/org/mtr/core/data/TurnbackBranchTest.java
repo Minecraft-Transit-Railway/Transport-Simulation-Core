@@ -78,10 +78,10 @@ final class TurnbackBranchTest {
 		}
 
 		void installSignals(Position... returnSignals) {
-			simulator.pathSignals.set(new SignalLocation(node(130), Angle.E), false);
-			simulator.pathSignals.set(new SignalLocation(junction, Angle.E), false);
-			simulator.pathSignals.set(new SignalLocation(junction, Angle.W), false);
-			for (Position position : returnSignals) simulator.pathSignals.set(new SignalLocation(position, Angle.W), false);
+			simulator.railNodes.setSignal(new SignalLocation(node(130), Angle.E), PathSignalConfiguration.EXCLUSIVE);
+			simulator.railNodes.setSignal(new SignalLocation(junction, Angle.E), PathSignalConfiguration.EXCLUSIVE);
+			simulator.railNodes.setSignal(new SignalLocation(junction, Angle.W), PathSignalConfiguration.EXCLUSIVE);
+			for (Position position : returnSignals) simulator.railNodes.setSignal(new SignalLocation(position, Angle.W), PathSignalConfiguration.EXCLUSIVE);
 		}
 
 		double head() { return readVehicleNumber(train, "railProgress"); }

@@ -55,11 +55,11 @@ final class SharedRouteTest {
 				connect(simulator, node(530, 20), node(690, 20));
 				connect(simulator, node(690, 20), node(810, 0));
 				place(simulator, SidingPathInputTest.savedRail(810, 850, false));
-				simulator.pathSignals.set(new SignalLocation(node(690, 20), Angle.E), false);
+				simulator.railNodes.setSignal(new SignalLocation(node(690, 20), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 			}
 			for (int x : new int[]{A, B, C}) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.set(signal, share && x != C);
+				simulator.railNodes.setSignal(signal, new PathSignalConfiguration(share && x != C));
 			}
 			// A separately blockable exit beyond the two sharing sections.
 			final SignalModification exit = new SignalModification(node(C, 0), node(760, 0), false);
@@ -72,7 +72,7 @@ final class SharedRouteTest {
 			}
 			((Data) simulator).setCurrentMillis(1000);
 			leader = schedule(simulator, 0, 1050, 130, 800);
-			if (layout == Layout.CHANGE_FOLLOWING) simulator.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), !share);
+			if (layout == Layout.CHANGE_FOLLOWING) simulator.railNodes.setSignal(new SignalLocation(node(A, 0), Angle.E), new PathSignalConfiguration(!share));
 			follower = schedule(simulator, 20, 5050, 130, layout == Layout.DIVERGING ? 850 : 800);
 			third = withThirdTrain ? schedule(simulator, 40, 9050, 130, 800) : null;
 			if (third != null) third.simulate(50, trainPositionFrames(simulator), null);
@@ -358,7 +358,7 @@ final class SharedRouteTest {
 			line.advance(500);
 			final var second = line.authority(line.follower);
 			final SignalLocation entrance = new SignalLocation(node(A, 0), Angle.E);
-			line.simulator.pathSignals.set(entrance, !enabled);
+			line.simulator.railNodes.setSignal(entrance, new PathSignalConfiguration(!enabled));
 			line.putLeaderTailAt(A + 8);
 			assertEquals(enabled, second.tryNextBlock());
 		}
@@ -367,7 +367,7 @@ final class SharedRouteTest {
 	@Test void bothPublishedPlansMustPermitFollowingEvenAfterAnotherEdit() throws Exception {
 		for (boolean leaderAllows : new boolean[]{true, false}) {
 			final Line line = new Line(leaderAllows, false, Layout.CHANGE_FOLLOWING);
-			line.simulator.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), true);
+			line.simulator.railNodes.setSignal(new SignalLocation(node(A, 0), Angle.E), PathSignalConfiguration.MOVING_BLOCK);
 			line.advance(500);
 			line.putLeaderTailAt(A + 8);
 			assertFalse(line.authority(line.follower).tryNextBlock());

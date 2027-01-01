@@ -50,7 +50,7 @@ public final class Depot extends DepotSchema implements Utilities {
 	private final ObjectArrayList<SidingPathFinder<Platform, Platform>> sidingPathFinders = new ObjectArrayList<>();
 	private final ObjectOpenHashSet<Siding> generatingSidings = new ObjectOpenHashSet<>();
 	private final Map<Siding, @Nullable String> completedSidings = new LinkedHashMap<>();
-	private PathSignalConfiguration.Snapshot pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
+	private PathSignalSnapshot pathSignalsForGeneration = PathSignalSnapshot.SIMPLE;
 
 	/**
 	 * MTR depot frequencies are expressed in trains-per-hour scaled by this constant so the
@@ -162,7 +162,7 @@ public final class Depot extends DepotSchema implements Utilities {
 				siding.generateRoute(platformsInRoute.getFirst().platform, repeatInfinitely ? null : platformsInRoute.getLast().platform,
 						platformsInRoute.size(), pathSignalsForGeneration);
 			}
-			pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
+			pathSignalsForGeneration = PathSignalSnapshot.SIMPLE;
 		}
 	}
 
@@ -375,7 +375,7 @@ public final class Depot extends DepotSchema implements Utilities {
 		cancelPathSearches();
 		if (onGenerationComplete != null) onGenerationComplete.accept(true);
 		onGenerationComplete = null;
-		pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
+		pathSignalsForGeneration = PathSignalSnapshot.SIMPLE;
 	}
 
 	private void cancelPathSearches() {
@@ -385,7 +385,7 @@ public final class Depot extends DepotSchema implements Utilities {
 		completedSidings.clear();
 	}
 
-	private void generateMainRoute(PathSignalConfiguration.Snapshot pathSignals, OnGenerationComplete newOnGenerationComplete) {
+	private void generateMainRoute(PathSignalSnapshot pathSignals, OnGenerationComplete newOnGenerationComplete) {
 		useSavedSidingOrder = false;
 		// Retire the previous search before reusing the path lists.
 		cancelGeneration();
@@ -420,7 +420,7 @@ public final class Depot extends DepotSchema implements Utilities {
 		// A synchronous retry can complete in the same tick. The dashboard uses this value to detect completion.
 		final long now = data.getCurrentMillis();
 		setGenerationResult(now == lastGeneratedMillis ? now + 1 : now, result, errors);
-		pathSignalsForGeneration = PathSignalConfiguration.Snapshot.SIMPLE;
+		pathSignalsForGeneration = PathSignalSnapshot.SIMPLE;
 		log.info("Path generation for {} finished with {} and {} errors", name, result, errors.size());
 		if (onGenerationComplete != null) onGenerationComplete.accept(false);
 		onGenerationComplete = null;
@@ -448,7 +448,7 @@ public final class Depot extends DepotSchema implements Utilities {
 		final var pending = new ObjectLinkedOpenHashSet<>(depotsToGenerate);
 		final var completed = new ObjectArrayList<Depot>();
 		for (final Depot depot : new ObjectArrayList<>(pending)) {
-			depot.generateMainRoute(simulator.pathSignals.snapshot(depot.getUsePathBasedSignaling()), cancelled -> {
+			depot.generateMainRoute(simulator.railNodes.signalSnapshot(depot.getUsePathBasedSignaling()), cancelled -> {
 				pending.remove(depot);
 				if (!cancelled) completed.add(depot);
 				if (!pending.isEmpty()) return;

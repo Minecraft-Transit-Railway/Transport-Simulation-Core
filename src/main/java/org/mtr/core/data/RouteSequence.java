@@ -91,7 +91,7 @@ final class RouteSequence {
 		return (exitNumber - 1 - firstRepeatedBlockIndex) / (blocks.size() - firstRepeatedBlockIndex);
 	}
 
-	static RouteSequence compile(Simulator simulator, VehiclePathLayout layout, Map<SignalLocation, Boolean> pathSignals) {
+	static RouteSequence compile(Simulator simulator, VehiclePathLayout layout, Map<SignalLocation, PathSignalConfiguration> pathSignals) {
 		final List<RouteBlock> blocks = new ArrayList<>();
 		final List<Rail> rails = new ArrayList<>();
 		final int count = layout.physicalRailCount();
@@ -112,9 +112,9 @@ final class RouteSequence {
 			final boolean forcedStop = next == count || path.isOppositeRail(layout.path().get(next));
 			rails.add(rail);
 			if (!forcedStop && !pathSignals.containsKey(exit)) continue;
-			final Boolean allowFollowingAtEntrance = pathSignals.get(entrance);
-			final EndpointPair endpoints = new EndpointPair(entrance, allowFollowingAtEntrance == null, exit);
-			blocks.add(RouteBlock.index(endpoints, step, forcedStop, Boolean.TRUE.equals(allowFollowingAtEntrance), List.copyOf(rails)));
+			final PathSignalConfiguration entranceSignal = pathSignals.get(entrance);
+			final EndpointPair endpoints = new EndpointPair(entrance, entranceSignal == null, exit);
+			blocks.add(RouteBlock.index(endpoints, step, forcedStop, entranceSignal != null && entranceSignal.enableMovingBlock(), List.copyOf(rails)));
 			if (step >= count) break;
 			if (repeats && index >= restart && firstRepeatedBlock < 0) firstRepeatedBlock = blocks.size();
 			rails.clear();

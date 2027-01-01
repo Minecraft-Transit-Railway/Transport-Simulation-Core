@@ -112,7 +112,7 @@ final class SimpleSignalClearanceTest {
 			final Rail approach = track(simulator, -150 - offset, -50 - offset), entry = track(simulator, -50 - offset, -offset, RED);
 			final Rail exit = track(simulator, -offset, 0);
 			simulator.sync();
-			simulator.pathSignals.set(line.signal, false);
+			simulator.railNodes.setSignal(line.signal, PathSignalConfiguration.EXCLUSIVE);
 			line.siding.setVehicleCars(fourCarMTrainMini());
 			line.findMainRoute();
 			line.siding.init();

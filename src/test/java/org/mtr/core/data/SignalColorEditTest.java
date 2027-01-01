@@ -49,6 +49,22 @@ final class SignalColorEditTest {
 		}
 	}
 
+	@Test void onlyRejectedEditsHaveAPlayerMessage() {
+		final var sim = line();
+		final var rail = rail(sim, 0);
+		final var add = new UpdateDataRequest().addSignalModification(colorEdit(rail, 7, true));
+		assertNull(add.update(sim).getRejection());
+		assertFalse(rail.isBlocked(17, Rail.BlockReservation.PRE_RESERVE));
+		assertNull(add.update(sim).getRejection()); // Same color, even while busy.
+		final var remove = new UpdateDataRequest().addSignalModification(colorEdit(rail, 7, false));
+		final var busy = remove.update(sim).getRejection();
+		assertEquals("signal_group_busy", busy.getKey());
+		assertTrue(busy.getParameters().isEmpty());
+		assertTrue(rail.hasSignalColors());
+		final var missing = new SignalModification(node(300, 0), node(350, 0), true);
+		assertEquals("rail_not_found_action", new UpdateDataRequest().addSignalModification(missing).update(sim).getRejection().getKey());
+	}
+
 	@Test void queryIsAdvisoryAndFailedBatchCannotPartiallyReachTheClient() throws IOException {
 		final var sim = line();
 		final var client = new ClientData();
@@ -124,7 +140,8 @@ final class SignalColorEditTest {
 		final var rail = rail(sim, 0);
 		assertTrue(applyColors(sim, colorEdit(rail, 7, true)));
 		assertFalse(rail.isBlocked(1, Rail.BlockReservation.CURRENTLY_RESERVE));
-		new UpdateDataRequest().addRail(rail).addSignalModification(colorEdit(rail, 7, false)).update(sim);
+		final var rejected = new UpdateDataRequest().addRail(rail).addSignalModification(colorEdit(rail, 7, false)).update(sim);
+		assertEquals("signal_edit_requires_separate_request", rejected.getRejection().getKey());
 		assertSame(rail, rail(sim, 0));
 		assertTrue(rail.isBlocked(2, Rail.BlockReservation.DO_NOT_RESERVE));
 	}

@@ -44,11 +44,11 @@ public final class TrainSimulationState {
 				final VehiclePathLayout path = plan.vehiclePath();
 				out.packArrayHeader(6).packBoolean(plan.publishedSignals().usePathBasedSignaling());
 				out.packInt(path.physicalRailCount()).packInt(path.repeatStartIndex()).packInt(path.repeatEndIndex()).packDouble(path.totalDistance());
-				out.packArrayHeader(plan.publishedSignals().followingBySignal().size());
-				for (final var entry : plan.publishedSignals().followingBySignal().entrySet()) {
+				out.packArrayHeader(plan.publishedSignals().signals().size());
+				for (final var entry : plan.publishedSignals().signals().entrySet()) {
 					final Position position = entry.getKey().position();
 					out.packArrayHeader(5).packLong(position.x()).packLong(position.y()).packLong(position.z());
-					out.packString(entry.getKey().travelDirection().name()).packBoolean(entry.getValue());
+					out.packString(entry.getKey().travelDirection().name()).packBoolean(entry.getValue().enableMovingBlock());
 				}
 			}
 			return out.toByteArray();
@@ -118,14 +118,14 @@ public final class TrainSimulationState {
 				pending.start = in.unpackInt();
 				pending.end = in.unpackInt();
 				pending.distance = in.unpackDouble();
-				final Map<SignalLocation, Boolean> signals = new LinkedHashMap<>();
+				final Map<SignalLocation, PathSignalConfiguration> signals = new LinkedHashMap<>();
 				for (int i = readArraySize(in); i > 0; i--) {
 					expectArray(in, 5);
 					final var position = new Position(in.unpackLong(), in.unpackLong(), in.unpackLong());
 					final var signal = new SignalLocation(position, Angle.valueOf(in.unpackString()));
-					if (signals.put(signal, in.unpackBoolean()) != null) throw new IOException("Duplicate published signal");
+					if (signals.put(signal, new PathSignalConfiguration(in.unpackBoolean())) != null) throw new IOException("Duplicate published signal");
 				}
-				pending.signals = new PathSignalConfiguration.Snapshot(pathBased, Collections.unmodifiableMap(signals));
+				pending.signals = new PathSignalSnapshot(pathBased, signals);
 			}
 			requireEnd(in);
 		} catch (IOException | RuntimeException e) {
@@ -157,10 +157,10 @@ public final class TrainSimulationState {
 		private long depotId;
 		private int count, start, end;
 		private double distance;
-		private PathSignalConfiguration.@Nullable Snapshot signals;
+		private @Nullable PathSignalSnapshot signals;
 
 		boolean legacy() { return legacy; }
-		PathSignalConfiguration.Snapshot signals() { return Objects.requireNonNull(signals); }
+		PathSignalSnapshot signals() { return Objects.requireNonNull(signals); }
 		boolean canCompile(Siding siding) {
 			return signals != null && siding.getArea() != null && siding.getArea().getId() == depotId;
 		}

@@ -37,7 +37,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	@Nullable
 	private PathData defaultPathData;
 	private @Nullable SidingSignalingPlan signalingPlan;
-	private PathSignalConfiguration.@Nullable Snapshot pendingPathSignals;
+	private @Nullable PathSignalSnapshot pendingPathSignals;
 	private double timeOffsetForRepeating;
 
 	private final ObjectArrayList<SidingPathFinder<Siding, Platform>> sidingPathFinderSidingToMainRoute = new ObjectArrayList<>();
@@ -227,9 +227,9 @@ public final class Siding extends SidingSchema implements Utilities {
 		vehicleIdMap.clear();
 	}
 
-	private PathSignalConfiguration.Snapshot currentPathSignals() {
+	private PathSignalSnapshot currentPathSignals() {
 		final Depot depot = getArea();
-		return data instanceof Simulator simulator && depot != null ? simulator.pathSignals.snapshot(depot.getUsePathBasedSignaling()) : PathSignalConfiguration.Snapshot.SIMPLE;
+		return data instanceof Simulator simulator && depot != null ? simulator.railNodes.signalSnapshot(depot.getUsePathBasedSignaling()) : PathSignalSnapshot.SIMPLE;
 	}
 
 	public void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, long cruisingAltitude) {
@@ -244,7 +244,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		sidingPathFinderMainRouteToSiding.clear();
 	}
 
-	void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, PathSignalConfiguration.Snapshot pathSignals) {
+	void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, PathSignalSnapshot pathSignals) {
 		cancelRouteGeneration();
 		signalingPlan = null;
 		clearActiveVehicles();
@@ -871,7 +871,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	/**
 	 * After a path is set, generate the distance and time values. Should only be called during initialisation and after a path is generated.
 	 */
-	private void generatePathDistancesAndTimeSegments(PathSignalConfiguration.Snapshot pathSignals) {
+	private void generatePathDistancesAndTimeSegments(PathSignalSnapshot pathSignals) {
 		signalingPlan = null;
 		final Depot area = getArea();
 		clearActiveVehicles();

@@ -3,6 +3,7 @@ package org.mtr.core.simulation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.msgpack.core.MessagePack;
+import org.mtr.core.data.PathSignalConfiguration;
 import org.mtr.core.data.Position;
 import org.mtr.core.data.RailNode;
 import org.mtr.core.data.SignalLocation;
@@ -48,41 +49,41 @@ final class PathSignalStorageTest {
 		open().stop();
 		assertFalse(Files.exists(file("line")));
 		final Simulator simulator = open();
-		assertTrue(simulator.pathSignals.signals().isEmpty());
-		simulator.pathSignals.set(REVERSE, false);
-		simulator.pathSignals.set(FORWARD, true);
+		assertTrue(simulator.railNodes.signals().isEmpty());
+		simulator.railNodes.setSignal(REVERSE, PathSignalConfiguration.EXCLUSIVE);
+		simulator.railNodes.setSignal(FORWARD, PathSignalConfiguration.MOVING_BLOCK);
 		simulator.stop();
 		final byte[] first = Files.readAllBytes(file("line"));
 
 		final var loaded = Simulator.loadAll(root, DIMENSIONS, true);
-		assertEquals(Map.of(FORWARD, true, REVERSE, false), loaded.getFirst().pathSignals.signals());
-		assertTrue(loaded.getLast().pathSignals.signals().isEmpty());
-		loaded.getLast().pathSignals.set(FORWARD, true);
-		loaded.getLast().pathSignals.set(REVERSE, false);
+		assertEquals(Map.of(FORWARD, PathSignalConfiguration.MOVING_BLOCK, REVERSE, PathSignalConfiguration.EXCLUSIVE), loaded.getFirst().railNodes.signals());
+		assertTrue(loaded.getLast().railNodes.signals().isEmpty());
+		loaded.getLast().railNodes.setSignal(FORWARD, PathSignalConfiguration.MOVING_BLOCK);
+		loaded.getLast().railNodes.setSignal(REVERSE, PathSignalConfiguration.EXCLUSIVE);
 		loaded.getLast().stop();
 		assertArrayEquals(first, Files.readAllBytes(file("other")));
 
-		loaded.getFirst().pathSignals.remove(FORWARD);
+		loaded.getFirst().railNodes.removeSignal(FORWARD);
 		loaded.getFirst().stop();
 		final Simulator exclusiveOnly = open();
-		assertEquals(Map.of(REVERSE, false), exclusiveOnly.pathSignals.signals());
-		exclusiveOnly.pathSignals.clear();
+		assertEquals(Map.of(REVERSE, PathSignalConfiguration.EXCLUSIVE), exclusiveOnly.railNodes.signals());
+		exclusiveOnly.railNodes.clearSignals();
 		exclusiveOnly.stop();
 		assertFalse(Files.exists(file("line")));
 		assertTrue(Files.exists(file("other")));
-		assertTrue(open().pathSignals.signals().isEmpty());
+		assertTrue(open().railNodes.signals().isEmpty());
 	}
 
 	@Test
 	void scheduledSaveCapturesConfigurationEdits() {
 		final Simulator simulator = open();
-		simulator.pathSignals.set(FORWARD, true);
+		simulator.railNodes.setSignal(FORWARD, PathSignalConfiguration.MOVING_BLOCK);
 		simulator.save();
 		SimulatorTestSupport.step(simulator, 50);
-		assertEquals(Map.of(FORWARD, true), open().pathSignals.signals());
-		simulator.pathSignals.set(FORWARD, false);
+		assertEquals(Map.of(FORWARD, PathSignalConfiguration.MOVING_BLOCK), open().railNodes.signals());
+		simulator.railNodes.setSignal(FORWARD, PathSignalConfiguration.EXCLUSIVE);
 		simulator.stop();
-		assertEquals(Map.of(FORWARD, false), open().pathSignals.signals());
+		assertEquals(Map.of(FORWARD, PathSignalConfiguration.EXCLUSIVE), open().railNodes.signals());
 	}
 
 	@Test
@@ -97,13 +98,13 @@ final class PathSignalStorageTest {
 			Files.write(legacy, out.toByteArray());
 		}
 		final Simulator migrated = open();
-		final var expected = Map.of(FORWARD, true, REVERSE, false);
-		assertEquals(expected, migrated.pathSignals.signals());
-		assertEquals(1, migrated.pathSignals.nodes().size());
+		final var expected = Map.of(FORWARD, PathSignalConfiguration.MOVING_BLOCK, REVERSE, PathSignalConfiguration.EXCLUSIVE);
+		assertEquals(expected, migrated.railNodes.signals());
+		assertEquals(1, migrated.railNodes.nodes().size());
 		assertTrue(Files.isRegularFile(file("line")));
 		migrated.stop();
 		Files.write(legacy, new byte[]{0});
-		assertEquals(expected, open().pathSignals.signals());
+		assertEquals(expected, open().railNodes.signals());
 	}
 
 	@Test
@@ -113,7 +114,7 @@ final class PathSignalStorageTest {
 		Files.createDirectories(file.getParent());
 		Files.write(file, new byte[]{(byte) 0x80}); // empty MessagePack map
 		final Simulator loaded = open();
-		assertTrue(loaded.pathSignals.nodes().isEmpty());
+		assertTrue(loaded.railNodes.nodes().isEmpty());
 		loaded.stop();
 		assertFalse(Files.exists(file));
 	}
@@ -171,7 +172,7 @@ final class PathSignalStorageTest {
 	@Test
 	void failedWriteIsReportedAndCanBeRetried() throws IOException {
 		final Simulator simulator = open();
-		simulator.pathSignals.set(FORWARD, true);
+		simulator.railNodes.setSignal(FORWARD, PathSignalConfiguration.MOVING_BLOCK);
 		final Path obstacle = Files.createDirectories(file("line")).resolve("existing");
 		Files.writeString(obstacle, "content");
 		assertThrows(UncheckedIOException.class, simulator::stop);
@@ -179,6 +180,6 @@ final class PathSignalStorageTest {
 		Files.delete(obstacle);
 		Files.delete(file("line"));
 		simulator.stop();
-		assertEquals(Map.of(FORWARD, true), open().pathSignals.signals());
+		assertEquals(Map.of(FORWARD, PathSignalConfiguration.MOVING_BLOCK), open().railNodes.signals());
 	}
 }

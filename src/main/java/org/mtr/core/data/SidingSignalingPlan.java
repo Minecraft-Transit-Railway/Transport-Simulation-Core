@@ -10,7 +10,7 @@ import java.util.Map;
 
 /** A read-only snapshot of real signals before selecting special route endpoints. */
 record SidingSignalingPlan(VehiclePathLayout vehiclePath, @Nullable String errorKey, ObjectImmutableList<SignalPassage> signalPassages, @Nullable RouteSequence routes,
-                           PathSignalConfiguration.Snapshot publishedSignals) {
+                           PathSignalSnapshot publishedSignals) {
 
 	enum SignalingMode {SIMPLE, PATH_BASED}
 
@@ -25,12 +25,12 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, @Nullable String error
 		return errorKey == null;
 	}
 
-	static SidingSignalingPlan compile(Simulator simulator, VehiclePathLayout vehiclePath, PathSignalConfiguration.Snapshot pathSignals,
+	static SidingSignalingPlan compile(Simulator simulator, VehiclePathLayout vehiclePath, PathSignalSnapshot pathSignals,
 	                                  int firstMainRailIndex, int mainRouteEndIndex) {
 		final ObjectArrayList<SignalPassage> passages = new ObjectArrayList<>();
-		// Save the raw entrance switches, including a real signal at the depot or after reversal.
+		// Save the actual signal settings, including a real signal at the depot or after reversal.
 		// A later edit can change the global map without changing this published path.
-		final Map<SignalLocation, Boolean> encountered = new LinkedHashMap<>();
+		final Map<SignalLocation, PathSignalConfiguration> encountered = new LinkedHashMap<>();
 		boolean hasMainRouteSignal = false;
 		boolean hasRepeatBoundary = false;
 		for (int i = 0; i < vehiclePath.physicalRailCount(); i++) {
@@ -44,24 +44,24 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, @Nullable String error
 					!rail.railMath.isValid() || incoming.getEndDistance() <= incoming.getStartDistance() ||
 					outgoing != null && !end.equals(outgoing.reversePositions ? outgoing.getOrderedPosition2() : outgoing.getOrderedPosition1())) {
 				return new SidingSignalingPlan(vehiclePath, "invalid_rail", ObjectImmutableList.of(), null,
-						new PathSignalConfiguration.Snapshot(pathSignals.usePathBasedSignaling(), Map.of()));
+						new PathSignalSnapshot(pathSignals.usePathBasedSignaling(), Map.of()));
 			}
 
 			if (!pathSignals.usePathBasedSignaling()) continue;
 			if (i == 0 || incoming.isOppositeRail(vehiclePath.path().get(i - 1)) ||
 					i == vehiclePath.repeatStartIndex() && vehiclePath.repeatEndIndex() > 0 && incoming.isOppositeRail(vehiclePath.path().get(vehiclePath.repeatEndIndex() - 1))) {
 				final SignalLocation entrance = new SignalLocation(start, rail.getStartAngle(start));
-				final Boolean follows = pathSignals.followingBySignal().get(entrance);
-				if (follows != null) encountered.put(entrance, follows);
+				final PathSignalConfiguration entranceSignal = pathSignals.signals().get(entrance);
+				if (entranceSignal != null) encountered.put(entrance, entranceSignal);
 			}
 			final SignalLocation signal = new SignalLocation(end, rail.getStartAngle(end).getOpposite());
-			final boolean hasSignal = pathSignals.followingBySignal().containsKey(signal);
-			if (hasSignal) {
-				encountered.put(signal, pathSignals.followingBySignal().get(signal));
+			final PathSignalConfiguration exitSignal = pathSignals.signals().get(signal);
+			if (exitSignal != null) {
+				encountered.put(signal, exitSignal);
 				passages.add(new SignalPassage(i, signal));
 				if (i >= firstMainRailIndex && i < mainRouteEndIndex) hasMainRouteSignal = true;
 			}
-			if (i >= vehiclePath.repeatStartIndex() && (hasSignal || outgoing != null && incoming.isOppositeRail(outgoing))) {
+			if (i >= vehiclePath.repeatStartIndex() && (exitSignal != null || outgoing != null && incoming.isOppositeRail(outgoing))) {
 				hasRepeatBoundary = true;
 			}
 		}
@@ -71,7 +71,7 @@ record SidingSignalingPlan(VehiclePathLayout vehiclePath, @Nullable String error
 			else if (!hasMainRouteSignal) errorKey = "no_main_route_signal";
 		}
 		return new SidingSignalingPlan(vehiclePath, errorKey, new ObjectImmutableList<>(passages),
-				pathSignals.usePathBasedSignaling() && errorKey == null ? RouteSequence.compile(simulator, vehiclePath, pathSignals.followingBySignal()) : null,
-				new PathSignalConfiguration.Snapshot(pathSignals.usePathBasedSignaling(), java.util.Collections.unmodifiableMap(encountered)));
+				pathSignals.usePathBasedSignaling() && errorKey == null ? RouteSequence.compile(simulator, vehiclePath, pathSignals.signals()) : null,
+				new PathSignalSnapshot(pathSignals.usePathBasedSignaling(), encountered));
 	}
 }

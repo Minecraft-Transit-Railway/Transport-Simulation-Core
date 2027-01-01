@@ -96,7 +96,7 @@ public final class DeleteDataRequest extends DeleteDataRequestSchema {
 		}));
 		railIds.forEach(railId -> delete(simulator.railIdMap.get(railId), simulator.rails, railId, deleteDataResponse.getRailIds(), railNodePositionsToUpdate));
 		// A rail edit can isolate a node without removing the block or its signals.
-		railNodePositions.forEach(simulator.pathSignals::removeNode);
+		railNodePositions.forEach(simulator.railNodes::removeNode);
 		railNodePositions.forEach(railNodePosition -> simulator.positionsToRail.getOrDefault(railNodePosition, new Object2ObjectOpenHashMap<>()).values().forEach(rail -> delete(rail, simulator.rails, rail.getHexId(), deleteDataResponse.getRailIds(), railNodePositionsToUpdate)));
 		homeIds.forEach(homeId -> delete(homeId, simulator.homes, deleteDataResponse.getHomeIds()));
 		landmarkIds.forEach(landmarkId -> delete(landmarkId, simulator.landmarks, deleteDataResponse.getLandmarkIds()));

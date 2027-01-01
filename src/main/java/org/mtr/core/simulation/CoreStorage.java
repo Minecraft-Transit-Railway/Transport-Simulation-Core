@@ -15,7 +15,7 @@ final class CoreStorage {
 	static void register(StorageRegistry registry) {
 		final var core = registry.namespace("mtr", 40002, Migration40002::migrate);
 		core.deferredSingleton("settings", Simulator::captureClock, Simulator::restoreClock, Settings::decodeSavedEntity, Settings::encodeAlwaysDeferred);
-		core.entities("rail_nodes", sim -> sim.pathSignals.nodes(), (sim, node) -> sim.pathSignals.addNode(node),
+		core.entities("rail_nodes", sim -> sim.railNodes.nodes(), (sim, node) -> sim.railNodes.addNode(node),
 				(sim, key, in, plan, state) -> RailNode.decode(key, in), RailNode::encode, null, null);
 		// The primary key is supplied by the file name. Rail derives its key from its two endpoints.
 		core.entities("stations", sim -> sim.stations, (sim, key, in, plan, state) -> Station.decodeSavedEntity(id(key), in, sim),

@@ -44,8 +44,8 @@ final class StationAuthorityTest {
 			line.depot.setUsePathBasedSignaling(signals.length > 0);
 			line.siding.setVehicleCars(ObjectArrayList.of(new VehicleCar("test", length, 2, 100, 0, 0, 0, 0)));
 			positions = trainPositionFrames(simulator);
-			for (int signal : signals) simulator.pathSignals.set(new SignalLocation(node(signal), Angle.E), false);
-			for (int signal : returnSignals) simulator.pathSignals.set(new SignalLocation(node(signal), Angle.W), false);
+			for (int signal : signals) simulator.railNodes.setSignal(new SignalLocation(node(signal), Angle.E), PathSignalConfiguration.EXCLUSIVE);
+			for (int signal : returnSignals) simulator.railNodes.setSignal(new SignalLocation(node(signal), Angle.W), PathSignalConfiguration.EXCLUSIVE);
 			line.firstPlatform.setDwellTime(dwell);
 			final SignalModification color = new SignalModification(node(140), node(180), false);
 			color.putColorToAdd(5);

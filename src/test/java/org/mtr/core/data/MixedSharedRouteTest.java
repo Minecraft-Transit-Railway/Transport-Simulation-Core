@@ -33,7 +33,7 @@ final class MixedSharedRouteTest {
 				approach(simulator, z);
 				connect(simulator, node(130, z), node(z == 24 ? 220 : 180, 0));
 			}
-			simulator.pathSignals.remove(new SignalLocation(node(130, 24), Angle.E));
+			simulator.railNodes.removeSignal(new SignalLocation(node(130, 24), Angle.E));
 			int start = 180;
 			for (int end : new int[]{184, 220, 300, 400, 470}) {
 				connect(simulator, node(start, 0), node(end, 0));
@@ -45,7 +45,7 @@ final class MixedSharedRouteTest {
 			place(simulator, SidingPathInputTest.savedRail(540, 580, false));
 			for (int x : new int[]{180, 184, 400}) {
 				final SignalLocation signal = new SignalLocation(node(x, 0), Angle.E);
-				simulator.pathSignals.set(signal, x != 400);
+				simulator.railNodes.setSignal(signal, new PathSignalConfiguration(x != 400));
 			}
 			prefix = rail(184, 220);
 			common = rail(220, 300);
@@ -68,7 +68,7 @@ final class MixedSharedRouteTest {
 				color(node(220, 0), node(300, 0));
 				color(node(130, 24), node(220, 0));
 			} else if (colors == Colors.SHARED_RAIL_NO_FOLLOWING) {
-				simulator.pathSignals.set(new SignalLocation(node(184, 0), Angle.E), false);
+				simulator.railNodes.setSignal(new SignalLocation(node(184, 0), Angle.E), PathSignalConfiguration.EXCLUSIVE);
 				color(node(220, 0), node(300, 0));
 			}
 			followerApproach = Data.tryGet(simulator.positionsToRail, node(130, 8), node(180, 0));
