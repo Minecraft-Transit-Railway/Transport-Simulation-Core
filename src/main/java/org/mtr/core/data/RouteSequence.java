@@ -4,15 +4,54 @@ import org.jspecify.annotations.Nullable;
 import org.mtr.core.simulation.Simulator;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** The first trip through the first cyclic boundary, then exactly one complete cycle. */
-record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
+final class RouteSequence {
+	private final List<RouteBlock> blocks;
+	private final int firstRepeatedBlockIndex;
+
+	private RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
+		this.blocks = blocks;
+		this.firstRepeatedBlockIndex = firstRepeatedBlockIndex;
+	}
+
+	List<RouteBlock> blocks() {
+		return Collections.unmodifiableList(blocks);
+	}
+
+	// Live authorities retain this sequence. The caller has excluded every active use of a touched block.
+	void refreshColorGroups(Set<Rail> affected) {
+		for (int i = 0; i < blocks.size(); i++) {
+			final RouteBlock block = blocks.get(i);
+			if (block.touches(affected)) {
+				blocks.set(i, RouteBlock.index(block.endpoints, block.lastTemplateRailOrdinal, block.forcedStop, block.followingAtEntrance, block.rails));
+			}
+		}
+	}
+
 	record EndpointPair(SignalLocation entrance, boolean virtualEntrance, SignalLocation exit) {}
-	record RouteBlock(EndpointPair endpoints, int lastTemplateRailOrdinal, boolean forcedStop, boolean allowsFollowing,
+	record RouteBlock(EndpointPair endpoints, int lastTemplateRailOrdinal, boolean forcedStop, boolean followingAtEntrance, boolean allowsFollowing,
 			List<Rail> rails, Map<TrainSignaling.ConflictResource, Integer> lastSectionByResource) {
+
+		// Keep the published entrance setting. Removing a separated visit can restore following.
+		private static RouteBlock index(EndpointPair endpoints, int ordinal, boolean forcedStop, boolean followingAtEntrance, List<Rail> rails) {
+			final Map<TrainSignaling.ConflictResource, Integer> lastSections = new HashMap<>();
+			boolean allowsFollowing = followingAtEntrance && !forcedStop;
+			for (int i = 0; i < rails.size(); i++) {
+				if (!rails.get(i).indexRouteResources(lastSections, i)) allowsFollowing = false;
+			}
+			return new RouteBlock(endpoints, ordinal, forcedStop, followingAtEntrance, allowsFollowing, rails, Map.copyOf(lastSections));
+		}
+
+		boolean touches(Set<Rail> affected) {
+			for (final Rail rail : rails) if (affected.contains(rail)) return true;
+			return false;
+		}
 
 		// Arrival at a turnback or depot is unique to this run and exit number.
 		// Such an arrival never competes for the ordinary AB name.
@@ -50,12 +89,10 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 	static RouteSequence compile(Simulator simulator, VehiclePathLayout layout, Map<SignalLocation, Boolean> pathSignals) {
 		final List<RouteBlock> blocks = new ArrayList<>();
 		final List<Rail> rails = new ArrayList<>();
-		final Map<TrainSignaling.ConflictResource, Integer> lastSections = new HashMap<>();
 		final int count = layout.physicalRailCount();
 		final int restart = layout.repeatStartIndex();
 		final boolean repeats = layout.repeatEndIndex() > 0;
 		final double repeatLength = layout.repeatLength();
-		boolean singleVisitPerResource = true;
 		int firstRepeatedBlock = -1;
 		SignalLocation entrance = null;
 		for (int step = 0; step < (repeats ? count + count - restart : count); step++) {
@@ -68,23 +105,19 @@ record RouteSequence(List<RouteBlock> blocks, int firstRepeatedBlockIndex) {
 			final SignalLocation exit = new SignalLocation(to, rail.getStartAngle(to).getOpposite());
 			final int next = index + 1 == count && repeats ? restart : index + 1;
 			final boolean forcedStop = next == count || path.isOppositeRail(layout.path().get(next));
-			if (!rail.indexRouteResources(lastSections, rails.size())) singleVisitPerResource = false;
 			rails.add(rail);
 			if (!forcedStop && !pathSignals.containsKey(exit)) continue;
 			final Boolean allowFollowingAtEntrance = pathSignals.get(entrance);
-			// A repeated rail or a separated second visit to the same group excludes the entire block.
-			final boolean allowsFollowing = Boolean.TRUE.equals(allowFollowingAtEntrance) && !forcedStop && singleVisitPerResource;
-			blocks.add(new RouteBlock(new EndpointPair(entrance, allowFollowingAtEntrance == null, exit), step, forcedStop, allowsFollowing, List.copyOf(rails), Map.copyOf(lastSections)));
+			final EndpointPair endpoints = new EndpointPair(entrance, allowFollowingAtEntrance == null, exit);
+			blocks.add(RouteBlock.index(endpoints, step, forcedStop, Boolean.TRUE.equals(allowFollowingAtEntrance), List.copyOf(rails)));
 			if (step >= count) break;
 			if (repeats && index >= restart && firstRepeatedBlock < 0) firstRepeatedBlock = blocks.size();
 			rails.clear();
-			lastSections.clear();
-			singleVisitPerResource = true;
 			entrance = forcedStop ? null : exit;
 		}
 		if (blocks.isEmpty() || repeats && (firstRepeatedBlock < 0 || firstRepeatedBlock == blocks.size() || !(repeatLength > 0))) {
 			throw new IllegalStateException("Path has no usable next boundary");
 		}
-		return new RouteSequence(List.copyOf(blocks), firstRepeatedBlock);
+		return new RouteSequence(blocks, firstRepeatedBlock);
 	}
 }

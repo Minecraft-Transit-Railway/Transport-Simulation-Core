@@ -1,11 +1,18 @@
 package org.mtr.core.data;
 
-import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.jspecify.annotations.Nullable;
 import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.SignalModificationSchema;
+import org.mtr.core.simulation.Simulator;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class SignalModification extends SignalModificationSchema {
 
@@ -39,10 +46,64 @@ public final class SignalModification extends SignalModificationSchema {
 	@Nullable
 	public Rail applyModificationToRail(Data data) {
 		final Rail rail = data.railIdMap.get(getHexId());
-		if (rail != null) {
-			rail.applyModification(this);
-		}
+		if (rail == null) return null;
+		if (data instanceof Simulator simulator) {
+			if (tryApply(simulator, List.of(this)) == null) return null;
+		} else rail.applyModification(this);
 		return rail;
+	}
+
+	void applyTo(LongSet colors) {
+		if (clearAll) colors.clear();
+		else colors.removeAll(signalColorsRemove);
+		colors.addAll(signalColorsAdd);
+	}
+
+	/** Advisory only. Run on the simulator thread, just like tryApply. */
+	public static boolean canApply(Simulator simulator, List<SignalModification> edits) {
+		return evaluate(simulator, edits, false) != null;
+	}
+
+	/** Recheck on the simulation thread. Null rejects the entire batch, an empty list is a successful no-op. */
+	public static @Nullable List<Rail> tryApply(Simulator simulator, List<SignalModification> edits) {
+		return evaluate(simulator, edits, true);
+	}
+
+	private static @Nullable List<Rail> evaluate(Simulator simulator, List<SignalModification> edits, boolean commit) {
+		final Map<Rail, LongSet> finalColors = new LinkedHashMap<>();
+		for (final SignalModification edit : edits) {
+			final Rail rail = simulator.railIdMap.get(edit.getHexId());
+			if (rail == null || !edit.matchesPositions(rail)) return null;
+			edit.applyTo(finalColors.computeIfAbsent(rail, Rail::signalColorSet));
+		}
+		finalColors.entrySet().removeIf(entry -> entry.getKey().hasSameSignalColors(entry.getValue()));
+		if (finalColors.isEmpty()) return List.of();
+
+		final Map<Long, Set<Rail>> affectedByColor = new HashMap<>();
+		finalColors.forEach((rail, after) -> {
+			// Only colors present on exactly one side of the edit can change connectivity.
+			final LongSet changes = rail.signalColorSet();
+			for (final long color : after) if (!changes.remove(color)) changes.add(color);
+			for (final long color : changes) affectedByColor.computeIfAbsent(color, key -> new HashSet<>()).add(rail);
+		});
+
+		// All added and removed rails are seeds. Every other affected member is reachable
+		// from a seed via old edges of this color, including both sides of a split.
+		final Set<Rail> affected = new HashSet<>();
+		affectedByColor.forEach((color, members) -> {
+			Rail.expandColorGroup(color, members);
+			affected.addAll(members);
+		});
+		if (!simulator.trainSignaling.canChangeColors(affected)) return null;
+		if (commit) {
+			finalColors.forEach(Rail::setSignalColors);
+			affectedByColor.forEach((color, members) -> members.forEach(rail -> rail.forgetColorGroup(color)));
+			for (final Siding siding : simulator.sidings) {
+				final SidingSignalingPlan plan = siding.getSignalingPlan();
+				if (plan != null && plan.routes() != null) plan.routes().refreshColorGroups(affected);
+			}
+		}
+		return List.copyOf(finalColors.keySet());
 	}
 
 	public void putColorToAdd(int color) {
@@ -51,17 +112,5 @@ public final class SignalModification extends SignalModificationSchema {
 
 	public void putColorToRemove(int color) {
 		signalColorsRemove.add(color);
-	}
-
-	boolean getIsClearAll() {
-		return clearAll;
-	}
-
-	LongArrayList getSignalColorsAdd() {
-		return signalColorsAdd;
-	}
-
-	LongArrayList getSignalColorsRemove() {
-		return signalColorsRemove;
 	}
 }

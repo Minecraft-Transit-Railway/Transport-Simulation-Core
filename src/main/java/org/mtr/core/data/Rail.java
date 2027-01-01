@@ -4,22 +4,25 @@ import it.unimi.dsi.fastutil.doubles.DoubleDoubleImmutablePair;
 import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.longs.Long2LongAVLTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import org.mtr.core.data.TrainSignaling.ConflictResource;
-import java.util.ArrayDeque;
-import java.util.Map;
-import java.util.Set;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongConsumer;
 import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.*;
 import org.jspecify.annotations.Nullable;
 import org.msgpack.core.MessageUnpacker;
+import org.mtr.core.data.TrainSignaling.ConflictResource;
 import org.mtr.core.generated.data.RailSchema;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 /**
@@ -62,6 +65,8 @@ public final class Rail extends RailSchema {
 	private static final int MANUAL_BLOCK_DURATION = 1000;
 
 	{
+		// Older lists may contain the same connection several times.
+		if (signalColors.size() > 1) setSignalColors(signalColorSet());
 		reversePositions = position1.compareTo(position2) > 0;
 		railMath = reversePositions ? new RailMath(
 			position2, angle2,
@@ -447,14 +452,42 @@ public final class Rail extends RailSchema {
 		currentlyBlockedVehicleIds.keySet().forEach(consumer);
 	}
 
-	public void applyModification(SignalModification signalModification) {
-		if (matchesPositions(signalModification)) {
-			if (signalModification.getIsClearAll()) {
-				signalColors.clear();
-			} else {
-				signalColors.removeIf(signalModification.getSignalColorsRemove()::contains);
-			}
-			signalModification.getSignalColorsAdd().forEach(signalColors::add);
+	/** For initial construction and legacy import. Use SignalModification.tryApply for live edits. */
+	public void applyModification(SignalModification modification) {
+		if (!matchesPositions(modification)) return;
+		final LongSet colors = signalColorSet();
+		modification.applyTo(colors);
+		setSignalColors(colors);
+	}
+
+	LongSet signalColorSet() {
+		return new LongLinkedOpenHashSet(signalColors);
+	}
+
+	boolean hasSameSignalColors(LongSet colors) {
+		return signalColors.size() == colors.size() && colors.containsAll(signalColors);
+	}
+
+	void setSignalColors(LongSet colors) {
+		signalColors.clear();
+		signalColors.addAll(colors);
+	}
+
+	void forgetColorGroup(long color) {
+		if (pathColorGroups != null) pathColorGroups.remove(color);
+	}
+
+	boolean hasManualBlockRequest() {
+		return manualBlockCooldown > 0 && !manualBlockColors.isEmpty();
+	}
+
+	// Include the seeds even when they are about to receive the color for the first time.
+	static void expandColorGroup(long color, Set<Rail> members) {
+		final ArrayDeque<Rail> pending = new ArrayDeque<>(members);
+		while (!pending.isEmpty()) {
+			final Rail rail = pending.removeFirst();
+			for (final Rail next : rail.connectedRails1) if (next.signalColors.contains(color) && members.add(next)) pending.add(next);
+			for (final Rail next : rail.connectedRails2) if (next.signalColors.contains(color) && members.add(next)) pending.add(next);
 		}
 	}
 
@@ -467,7 +500,7 @@ public final class Rail extends RailSchema {
 		manualBlockColors.addAll(colors.isEmpty() ? signalColors : colors);
 	}
 
-	// Fixed topology. Materialize only colors touched by a published route.
+	// Materialize only colors touched by a published route.
 	// Always index the complete route. Return false on a repeated rail or a separated visit to a group.
 	boolean indexRouteResources(Map<ConflictResource, Integer> lastSections, int index) {
 		if (pathTrack == null) pathTrack = new ConflictResource();
@@ -475,15 +508,12 @@ public final class Rail extends RailSchema {
 		for (final long color : signalColors) {
 			if (pathColorGroups == null || !pathColorGroups.containsKey(color)) {
 				final ConflictResource group = new ConflictResource();
-				final ArrayDeque<Rail> pending = new ArrayDeque<>();
-				pending.add(this);
-				while (!pending.isEmpty()) {
-					final Rail rail = pending.removeFirst();
-					if (!rail.signalColors.contains(color)) continue;
+				final Set<Rail> members = new HashSet<>();
+				members.add(this);
+				expandColorGroup(color, members);
+				for (final Rail rail : members) {
 					if (rail.pathColorGroups == null) rail.pathColorGroups = new Long2ObjectOpenHashMap<>();
-					if (rail.pathColorGroups.putIfAbsent(color, group) != null) continue;
-					pending.addAll(rail.connectedRails1);
-					pending.addAll(rail.connectedRails2);
+					rail.pathColorGroups.putIfAbsent(color, group);
 				}
 			}
 			final Integer previous = lastSections.put(pathColorGroups.get(color), index);

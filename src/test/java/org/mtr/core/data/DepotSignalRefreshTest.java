@@ -694,4 +694,20 @@ final class DepotSignalRefreshTest {
 		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, simple.getLastGeneratedStatus());
 		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, depot.getLastGeneratedStatus());
 	}
+
+	@Test void colorEditHalfwayThroughGeneratingTwoSidings() throws Exception {
+		requestRefresh();
+		finishMainRoute();
+		assertSharedSection(finish(first), true);
+		final var sim = simulator;
+		final Rail left = Data.tryGet(sim.positionsToRail, node(220, 0), node(300, 0));
+		sim.pathSignals.set(ENTRANCE, false);
+		assertTrue(applyColors(sim, colorEdit(left, 7, true)));
+		assertSharedSection(finish(second), true);
+		assertSharedSection(first.getSignalingPlan(), true);
+		for (var siding : new Siding[]{first, second}) {
+			var block = siding.getSignalingPlan().routes().blocks().stream().filter(b -> b.rails().contains(left)).findFirst().orElseThrow();
+			assertTrue(block.lastSectionByResource().keySet().stream().anyMatch(left::hasPathColorGroup));
+		}
+	}
 }

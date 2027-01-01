@@ -13,9 +13,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mtr.core.data.TransportMode.TRAIN;
-import static org.mtr.core.data.TrainSimulationTestSupport.readVehicleNumber;
-import static org.mtr.core.data.TrainSimulationTestSupport.tickSimulator;
-import static org.mtr.core.data.TrainSimulationTestSupport.trainPositionFrames;
+import static org.mtr.core.data.TrainSimulationTestSupport.*;
 
 final class ApproachProtectionTest {
 	@TempDir Path temporaryDirectory;
@@ -394,5 +392,31 @@ final class ApproachProtectionTest {
 			assertTrue(j.head() <= 96);
 		}
 		assertEquals(96, j.head(), 1E-6);
+	}
+
+	@Test void editWhileApproachingDuringCooldown() throws Exception {
+		for (boolean first : new boolean[]{true, false}) {
+			final var j = new Junction(first, 90, .018, .000004, .000004, false);
+			j.tick(50, false, true);
+			final var edit = colorEdit(j.throat, 7, true);
+			assertFalse(j.recorded());
+			assertEquals(950, readVehicleNumber(j.train, "stoppingCooldown"));
+			assertFalse(applyColors(j.simulator, edit));
+			assertFalse(j.throat.hasSignalColors());
+			for (int i = 0; i < 70 && j.head() < 112; i++) {
+				assertFalse(canEditColors(j.simulator, edit));
+				j.tick(50, false, false);
+			}
+			for (int i = 0; i < 6; i++) j.tick(50, false, false);
+			assertTrue(applyColors(j.simulator, edit));
+		}
+	}
+
+	@Test void editAtBrakingLimit() throws Exception {
+		for (double offset : new double[]{-.0001, 0, .0001}) {
+			final var j = new Junction(true, 90 + offset, .007, .000004, .000004, false);
+			j.tick(250, false, false);
+			assertEquals(offset <= 0, canEditColors(j.simulator, colorEdit(j.throat, 7, true)));
+		}
 	}
 }

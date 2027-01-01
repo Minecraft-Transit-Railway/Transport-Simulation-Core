@@ -617,4 +617,40 @@ final class RepeatingRouteTest {
 		assertEquals(3, train.completedLaps());
 		assertFalse(link.isPathProtected());
 	}
+
+	@Test void editSimpleTailOnPreviousLap() throws Exception {
+		final Circuit line = new Circuit(20);
+		final var train = line.train(20, 1050);
+		final var sim = line.sim;
+		final var edit = colorEdit(line.rail(7), 7, true);
+		for (int i = 0; i < 3000 && train.completedLaps() == 0; i++) line.tick();
+		assertEquals(1, train.completedLaps());
+		assertFalse(applyColors(sim, edit));
+		for (int i = 0; i < 200 && !canEditColors(sim, edit); i++) line.tick();
+		assertTrue(applyColors(sim, edit));
+	}
+
+	@Test void colorEditFollowsChangesOfDriverWhileApproaching() throws Exception {
+		for (int stepMillis : new int[]{50, 1000}) {
+			final Circuit line = new Circuit(40);
+			final Vehicle train = manualTrain(line.sim, line.generateSiding(20, true, false));
+			driverAction(train, DriverAction.POWER);
+			for (int time = 0; time < 60000 && line.position(train) < 20; time += stepMillis) tickSimulator(line.sim, stepMillis);
+			assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
+			assertTrue(line.position(train) >= 20 && line.position(train) < 50);
+			// Ahead at 260 m, inside the driver's B1 range but beyond the automatic braking range.
+			final var ahead = colorEdit(line.rail(2), 7, true);
+			final var underTrain = colorEdit(line.rail(0), 7, true);
+			assertFalse(canEditColors(line.sim, ahead));
+			driverAction(train, DriverAction.DOORS_OR_ATO);
+			tickSimulator(line.sim, stepMillis);
+			assertFalse(train.getVehicleExtraData().getIsCurrentlyManual());
+			assertFalse(canEditColors(line.sim, underTrain));
+			assertTrue(canEditColors(line.sim, ahead));
+			driverAction(train, DriverAction.DOORS_OR_ATO);
+			tickSimulator(line.sim, stepMillis);
+			assertTrue(train.getVehicleExtraData().getIsCurrentlyManual());
+			assertFalse(applyColors(line.sim, ahead));
+		}
+	}
 }

@@ -7,6 +7,7 @@ import org.mtr.core.simulation.Simulator;
 import org.mtr.core.simulation.SimulatorTestSupport;
 import org.mtr.core.tool.Angle;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -139,5 +140,20 @@ final class TrainSimulationTestSupport {
 		final var vehicles = new ObjectArrayList<Vehicle>();
 		siding.iterateVehicles(vehicles::add);
 		return vehicles.getFirst();
+	}
+
+	static SignalModification colorEdit(Rail rail, int color, boolean add) {
+		final var edit = new SignalModification(rail.getPosition1(), rail.getPosition2(), false);
+		if (add) edit.putColorToAdd(color);
+		else edit.putColorToRemove(color);
+		return edit;
+	}
+
+	static boolean canEditColors(Simulator simulator, SignalModification... edits) {
+		return SignalModification.canApply(simulator, List.of(edits));
+	}
+
+	static boolean applyColors(Simulator simulator, SignalModification... edits) {
+		return SignalModification.tryApply(simulator, List.of(edits)) != null;
 	}
 }

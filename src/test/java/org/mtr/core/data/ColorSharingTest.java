@@ -198,4 +198,61 @@ final class ColorSharingTest {
 			}
 		}
 	}
+
+	@Test void editSharedPrefixAndAdjacentBlock() throws Exception {
+		final Line line = new Line(390);
+		line.addBranch();
+		line.color(7, A, 270, 330, 390);
+		line.color(11, 390, B);
+		line.start(850);
+		final var sim = line.simulator;
+		line.advanceTo(600);
+		assertEquals(3, line.grant(line.follower));
+		final var branch = Data.tryGet(sim.positionsToRail, node(B, 0), node(530, 20));
+		final var extend = colorEdit(branch, 11, true);
+		assertFalse(branch.isPathProtected());
+		assertFalse(canEditColors(sim, extend));
+		assertTrue(canEditColors(sim, colorEdit(branch, 12, true)));
+		final var lead = sim.trainSignaling.authorityFor(line.leader);
+		final var follow = sim.trainSignaling.authorityFor(line.follower);
+		final var current = follow.blockAt(3);
+		final var future = follow.blockAt(4);
+		assertFalse(applyColors(sim, colorEdit(branch, 12, true), extend));
+		assertFalse(branch.hasSignalColors());
+		assertTrue(applyColors(sim, colorEdit(branch, 12, true)));
+		assertSame(current, follow.blockAt(3));
+		assertNotSame(future, follow.blockAt(4));
+		line.advanceTo(700);
+		assertEquals(4, lead.grantedThrough());
+		while (line.step < 900 && line.head(line.follower) - 40 < 390) line.advanceTo(line.step + 1);
+		assertFalse(line.rail(A, 270).isPathProtected());
+		assertTrue(line.rail(390, B).isPathProtected());
+		final var remove = colorEdit(line.rail(A, 270), 7, false);
+		assertFalse(canEditColors(sim, remove));
+		line.advanceTo(970);
+		assertTrue(follow.grantedThrough() >= 4);
+		assertTrue(applyColors(sim, remove));
+		assertSame(follow, sim.trainSignaling.authorityFor(line.follower));
+	}
+
+	@Test void editDummyReevaluatesSharingWithoutPublishingOtherSignalChanges() throws Exception {
+		final Line line = new Line(390);
+		line.color(7, A, 270);
+		line.color(7, 330, 390);
+		line.dummy(270, 390);
+		line.start(800);
+		final var sim = line.simulator;
+		final var dummy = line.rail(270, 390);
+		final var routes = sim.sidings.iterator().next().getSignalingPlan().routes();
+		assertFalse(routes.endingAt(3).allowsFollowing());
+		sim.pathSignals.set(new SignalLocation(node(A, 0), Angle.E), false);
+		assertTrue(applyColors(sim, colorEdit(dummy, 7, false)));
+		assertTrue(routes.endingAt(3).allowsFollowing());
+		line.advanceTo(600);
+		assertEquals(3, line.grant(line.follower));
+		assertFalse(applyColors(sim, colorEdit(dummy, 7, true)));
+		line.advanceTo(970);
+		assertTrue(applyColors(sim, colorEdit(dummy, 7, true)));
+		assertFalse(routes.endingAt(3).allowsFollowing());
+	}
 }

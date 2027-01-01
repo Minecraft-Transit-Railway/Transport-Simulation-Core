@@ -7,6 +7,7 @@ import org.mtr.core.data.RouteSequence.RouteBlock;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -100,37 +101,35 @@ public final class TrainSignaling {
 	}
 
 	// Normal forward motion only. Never turn a swept interval into a legacy reservation.
-	void protectSimpleTrain(Vehicle vehicle, double previousHead, double head, double brakingDistance) {
+	void protectSimpleTrain(Vehicle vehicle, double previousHead) {
 		if (!collectingSimpleTrains || pathBasedSidings.isEmpty() && runs.isEmpty()) return;
-		final VehicleExtraData data = vehicle.getVehicleExtraData();
-		double start = Math.max(0, previousHead - data.getTotalVehicleLength());
-		final double end = Math.max(head, Math.min(head + brakingDistance, data.getStoppingPoint()));
-		if (vehicle.completedLaps() > 0) {
-			final double restart = vehicle.pathLayout.repeatStartDistance();
-			final double lap = vehicle.pathLayout.repeatLength();
-			// Express the previous tail in the head's current lap, never on the siding approach.
-			if (head < previousHead) start -= lap;
-			if (start < restart) {
-				protectSimpleTrainInterval(vehicle, Math.max(restart, start + lap), data.getTotalDistance());
-				start = restart;
-			}
-		}
-		protectSimpleTrainInterval(vehicle, start, end);
+		vehicle.forEachSimpleTrainRail(previousHead, vehicle.simpleTrainBrakingLimit(), rail -> {
+			rail.addSimpleTrainProtection(simpleTrainProtection);
+			if (observer != null) observer.protectedRail(vehicle, rail);
+		});
 	}
 
-	private void protectSimpleTrainInterval(Vehicle vehicle, double start, double end) {
-		final VehicleExtraData data = vehicle.getVehicleExtraData();
-		final int size = vehicle.pathLayout.physicalRailCount();
-		final int first = Math.max(0, Utilities.getIndexFromConditionalList(data.immutablePath, start));
-		for (int i = first; i < size; i++) {
-			final PathData section = data.immutablePath.get(i);
-			if (section.getStartDistance() >= end) break;
-			if (section.getEndDistance() > start) {
-				final Rail rail = section.getRail();
-				rail.addSimpleTrainProtection(simpleTrainProtection);
-				if (observer != null) observer.protectedRail(vehicle, rail);
+	boolean canChangeColors(Set<Rail> affected) {
+		// Even a released prefix participates in the active queue's following and boundary checks.
+		for (final MovementAuthority authority : runs.values()) {
+			for (final RouteLockUse use : authority.activeUses) if (use.block.touches(affected)) return false;
+		}
+		for (final Rail rail : affected) {
+			if (rail.hasSimpleReservation() || rail.hasManualBlockRequest() ||
+					simulator.anyTrainPositionMatches(rail.getPosition1(), rail.getPosition2(), positions -> true)) return false;
+		}
+
+		// A newly colored simple-only rail may have no PBS index. The position frame may
+		// also lag the head by a step. Reuse the actual path and braking interval here.
+		final Set<Rail> protectedRails = new HashSet<>();
+		for (final Siding siding : simulator.sidings) {
+			if (siding.getTransportMode() == TransportMode.TRAIN) {
+				siding.iterateVehicles(vehicle -> {
+					if (vehicle.getIsOnRoute() && !runs.containsKey(vehicle)) vehicle.collectSimpleTrainRailsForEdit(protectedRails);
+				});
 			}
 		}
+		return Collections.disjoint(affected, protectedRails);
 	}
 
 	boolean hasActiveRuns() {

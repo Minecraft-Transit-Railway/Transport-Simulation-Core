@@ -11,7 +11,9 @@ import org.mtr.core.generated.data.VehicleSchema;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * A simulator vehicle. Each tick resolves signals, dispatch, dwell and driver input before
@@ -128,7 +130,7 @@ public class Vehicle extends VehicleSchema {
 
 		if (vehiclePositions != null && vehiclePositions.size() > 1) {
 			if (authority == null && getIsOnRoute() && !transportMode.continuousMovement) {
-				simulator.trainSignaling.protectSimpleTrain(this, previousHead, railProgress, safeStoppingDistance());
+				simulator.trainSignaling.protectSimpleTrain(this, previousHead);
 			}
 			final int headIndex = authority != null || pathLayout.repeatEndIndex() > 0 ?
 					Utilities.getIndexFromConditionalList(pathLayout.path(), railProgress) : currentIndex;
@@ -532,6 +534,40 @@ public class Vehicle extends VehicleSchema {
 			}
 		}
 		return plannedStop;
+	}
+
+	// Both the swept interval during a step and the live edit check must include the previous lap's tail.
+	void forEachSimpleTrainRail(double previousHead, double end, Consumer<Rail> consumer) {
+		double start = Math.max(0, previousHead - vehicleExtraData.getTotalVehicleLength());
+		if (completedLaps > 0) {
+			final double restart = pathLayout.repeatStartDistance();
+			final double lap = pathLayout.repeatLength();
+			if (railProgress < previousHead) start -= lap;
+			if (start < restart) {
+				forEachRailBetween(Math.max(restart, start + lap), pathLayout.totalDistance(), consumer);
+				start = restart;
+			}
+		}
+		forEachRailBetween(start, Math.max(railProgress, end), consumer);
+	}
+
+	private void forEachRailBetween(double start, double end, Consumer<Rail> consumer) {
+		final int first = Math.max(0, Utilities.getIndexFromConditionalList(pathLayout.path(), start));
+		for (int i = first; i < pathLayout.physicalRailCount(); i++) {
+			final PathData section = pathLayout.path().get(i);
+			if (section.getStartDistance() >= end) break;
+			if (section.getEndDistance() > start) consumer.accept(section.getRail());
+		}
+	}
+
+	double simpleTrainBrakingLimit() {
+		return Math.min(railProgress + safeStoppingDistance(), vehicleExtraData.getStoppingPoint());
+	}
+
+	void collectSimpleTrainRailsForEdit(Set<Rail> protectedRails) {
+		// A cached target can suppress new signal checks until the cooldown expires.
+		final double limit = stoppingCooldown > 0 ? vehicleExtraData.getStoppingPoint() : simpleTrainBrakingLimit();
+		forEachSimpleTrainRail(railProgress, limit, protectedRails::add);
 	}
 
 	private double safeStoppingDistance() {

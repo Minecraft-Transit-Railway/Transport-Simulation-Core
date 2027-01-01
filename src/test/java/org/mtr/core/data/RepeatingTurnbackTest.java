@@ -181,4 +181,42 @@ final class RepeatingTurnbackTest {
 		for (int i = 0; i < 600 && line.rail(460, 520).isPathProtected(); i++) line.tick();
 		assertFalse(line.rail(460, 520).isPathProtected());
 	}
+
+	@Test void editRepeatedTurnbackBeforeDuringAndAfterReversal() throws Exception {
+		for (boolean atSeam : new boolean[]{true, false}) {
+			final var line = new Shuttle(directory.resolve("edit" + trial++), atSeam, 60, false);
+			final var sim = line.simulator;
+			assertTrue(line.siding.addDeparture(1050));
+			line.spawn();
+			line.tick();
+			final var authority = line.authority();
+			final var platform = line.rail(460, 520);
+			assertTrue(applyColors(sim, colorEdit(platform, 7, true)));
+			final var remove = colorEdit(platform, 7, false);
+			int reversals = 0;
+			boolean reopened = false, sawClosing = false;
+			for (int i = 0; i < 6500 && reversals < 3; i++) {
+				final boolean before = line.train.getReversed();
+				line.tick();
+				if (platform.isPathProtected()) {
+					assertFalse(canEditColors(sim, remove));
+					if (!before && line.train.getVehicleExtraData().getDoorMultiplier() < 0 && authority.activeUseCount() > 1) sawClosing = true;
+				}
+				if (!before && line.train.getReversed()) {
+					reversals++;
+					assertTrue(platform.isPathProtected());
+					assertFalse(applyColors(sim, remove));
+				}
+				if (reversals == 1 && !reopened && canEditColors(sim, remove)) {
+					assertTrue(applyColors(sim, remove));
+					assertTrue(applyColors(sim, colorEdit(platform, 7, true)));
+					reopened = true;
+				}
+			}
+			assertTrue(reopened);
+			assertEquals(3, reversals);
+			assertSame(authority, line.authority());
+			assertTrue(sawClosing);
+		}
+	}
 }
