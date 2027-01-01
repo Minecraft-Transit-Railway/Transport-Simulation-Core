@@ -1,15 +1,14 @@
 package org.mtr.core.map;
 
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
+import javax.imageio.ImageIO;
 import lombok.extern.log4j.Log4j2;
 import org.mtr.core.data.AreaBase;
-import org.mtr.core.data.SavedRailBase;
 import org.mtr.core.simulation.Simulator;
 import xyz.jpenilla.squaremap.api.*;
 import xyz.jpenilla.squaremap.api.marker.Marker;
 import xyz.jpenilla.squaremap.api.marker.MarkerOptions;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 
@@ -64,7 +63,7 @@ public final class UpdateSquaremap implements UpdateWebMap {
 		}
 	}
 
-	private static <T extends AreaBase<T, U>, U extends SavedRailBase<U, T>> void updateSquaremap(String dimension, ObjectArraySet<T> areas, String areasId, String areasTitle, String areaAreasId, String areaAreasTitle, String iconKey) {
+	private static <T extends AreaBase> void updateSquaremap(String dimension, ObjectArraySet<T> areas, String areasId, String areasTitle, String areaAreasId, String areaAreasTitle, String iconKey) {
 		final MapWorld mapWorld = SquaremapProvider.get().getWorldIfEnabled(WorldIdentifier.parse(dimension.replaceFirst("/", ":"))).orElse(null);
 		if (mapWorld == null) {
 			return;

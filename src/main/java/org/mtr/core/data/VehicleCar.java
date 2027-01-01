@@ -1,7 +1,9 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.VehicleCarSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public final class VehicleCar extends VehicleCarSchema {
 
@@ -14,10 +16,14 @@ public final class VehicleCar extends VehicleCarSchema {
 		hasOneBogie = this.bogie1Position == this.bogie2Position;
 	}
 
-	public VehicleCar(ReaderBase readerBase) {
-		super(readerBase);
+	public VehicleCar(Fields fields) {
+		super(fields);
 		hasOneBogie = bogie1Position == bogie2Position;
-		updateData(readerBase);
+	}
+
+	public VehicleCar(MessageUnpacker in) throws IOException {
+		super(in);
+		hasOneBogie = bogie1Position == bogie2Position;
 	}
 
 	public String getVehicleId() {

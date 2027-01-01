@@ -10,6 +10,7 @@ import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
 
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * {@link PathFinder} specialisation that walks the {@link Rail} graph between two
@@ -22,16 +23,16 @@ import java.util.function.BiConsumer;
  * via straight-line approaches at {@value #AIRPLANE_SPEED} km/h with at most a
  * {@value #MAX_AIRPLANE_TURN_ARC}-block turn arc.</p>
  *
- * @param <T> the start area type
- * @param <U> the start saved-rail type owned by {@code T}
- * @param <V> the end area type
- * @param <W> the end saved-rail type owned by {@code V}
+ * @param <U> the start saved-rail type
+ * @param <W> the end saved-rail type
  */
-public final class SidingPathFinder<T extends AreaBase<T, U>, U extends SavedRailBase<U, T>, V extends AreaBase<V, W>, W extends SavedRailBase<W, V>> extends PathFinder<SidingPathFinder.PositionAndAngle> {
+public final class SidingPathFinder<U extends SavedRailBase, W extends SavedRailBase> extends PathFinder<SidingPathFinder.PositionAndAngle> {
 
 	public final U startSavedRail;
 	public final W endSavedRail;
 	public final int stopIndex;
+	/** The same two platforms can occur on several routes, or on a link between routes. */
+	public final @Nullable String routeHexId;
 	private final TransportMode transportMode;
 	private final Object2ObjectOpenHashMap<Position, Object2ObjectOpenHashMap<Position, Rail>> positionsToRail;
 	private final Object2ObjectOpenHashMap<Position, Rail> runwaysInbound;
@@ -41,6 +42,10 @@ public final class SidingPathFinder<T extends AreaBase<T, U>, U extends SavedRai
 	private static final int MAX_AIRPLANE_TURN_ARC = 128;
 
 	public SidingPathFinder(Data data, U startSavedRail, W endSavedRail, int stopIndex) {
+		this(data, startSavedRail, endSavedRail, stopIndex, null);
+	}
+
+	public SidingPathFinder(Data data, U startSavedRail, W endSavedRail, int stopIndex, @Nullable String routeHexId) {
 		super(new PositionAndAngle(startSavedRail.getRandomPosition(), null), new PositionAndAngle(endSavedRail.getRandomPosition(), null));
 		transportMode = startSavedRail.getTransportMode();
 		positionsToRail = data.positionsToRail;
@@ -49,6 +54,7 @@ public final class SidingPathFinder<T extends AreaBase<T, U>, U extends SavedRai
 		this.startSavedRail = startSavedRail;
 		this.endSavedRail = endSavedRail;
 		this.stopIndex = stopIndex;
+		this.routeHexId = routeHexId;
 	}
 
 	@Override
@@ -135,17 +141,21 @@ public final class SidingPathFinder<T extends AreaBase<T, U>, U extends SavedRai
 		}
 	}
 
-	public static <T extends AreaBase<T, U>, U extends SavedRailBase<U, T>, V extends AreaBase<V, W>, W extends SavedRailBase<W, V>> void findPathTick(ObjectArrayList<PathData> path, ObjectArrayList<SidingPathFinder<T, U, V, W>> sidingPathFinders, long cruisingAltitude, Runnable callbackSuccess, BiConsumer<U, W> callbackFail) {
+	public static <U extends SavedRailBase, W extends SavedRailBase> void findPathTick(ObjectArrayList<PathData> path, ObjectArrayList<SidingPathFinder<U, W>> sidingPathFinders, long cruisingAltitude, Runnable callbackSuccess, BiConsumer<U, W> callbackFail) {
+		findPathTick(path, sidingPathFinders, cruisingAltitude, callbackSuccess, failed -> callbackFail.accept(failed.startSavedRail, failed.endSavedRail));
+	}
+
+	public static <U extends SavedRailBase, W extends SavedRailBase> void findPathTick(ObjectArrayList<PathData> path, ObjectArrayList<SidingPathFinder<U, W>> sidingPathFinders, long cruisingAltitude, Runnable callbackSuccess, Consumer<SidingPathFinder<U, W>> callbackFail) {
 		if (!sidingPathFinders.isEmpty()) {
 			Utilities.loopUntilTimeout(() -> {
-				final SidingPathFinder<T, U, V, W> sidingPathFinder = sidingPathFinders.getFirst();
+				final SidingPathFinder<U, W> sidingPathFinder = sidingPathFinders.getFirst();
 				final ObjectArrayList<PathData> tempPath = sidingPathFinder.tick(cruisingAltitude);
 
 				if (tempPath != null) {
 					if (tempPath.size() < 2) {
 						sidingPathFinders.clear();
 						path.clear();
-						callbackFail.accept(sidingPathFinder.startSavedRail, sidingPathFinder.endSavedRail);
+						callbackFail.accept(sidingPathFinder);
 						return 0;
 					} else {
 						if (overlappingPaths(path, tempPath)) {
@@ -185,7 +195,7 @@ public final class SidingPathFinder<T extends AreaBase<T, U>, U extends SavedRai
 		}
 	}
 
-	private <X extends AreaBase<X, Y>, Y extends SavedRailBase<Y, X>> void padConnectionDetailsList(ObjectArrayList<ConnectionDetails<PositionAndAngle>> connectionDetailsList, SavedRailBase<Y, X> savedRail, boolean isEnd) {
+	private void padConnectionDetailsList(ObjectArrayList<ConnectionDetails<PositionAndAngle>> connectionDetailsList, SavedRailBase savedRail, boolean isEnd) {
 		final Position lastPosition = Utilities.getElement(connectionDetailsList, isEnd ? -1 : 0).node().position;
 		if (!savedRail.containsPos(lastPosition)) {
 			positionsToRail.get(lastPosition).keySet().stream().filter(savedRail::containsPos).findFirst().ifPresent(newPosition -> {

@@ -1,9 +1,10 @@
 package org.mtr.core.operation;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.*;
 import org.mtr.core.generated.operation.DataResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
 
+import java.io.IOException;
 
 public final class DataResponse extends DataResponseSchema {
 
@@ -14,52 +15,26 @@ public final class DataResponse extends DataResponseSchema {
 		this.data = data;
 	}
 
-	public DataResponse(ReaderBase readerBase, ClientData data) {
-		super(readerBase);
+	public DataResponse(Fields fields, Data data) {
+		super(fields);
 		this.data = data;
-		updateData(readerBase);
 	}
 
-	@Override
-	protected Data stationsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data platformsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data sidingsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data depotsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data homesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data landmarksDataParameter() {
-		return data;
+	public DataResponse(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
+		this.data = data;
 	}
 
 	public void write() {
-		if (data instanceof ClientData && (!stations.isEmpty() || !platforms.isEmpty() || !sidings.isEmpty() || !simplifiedRoutes.isEmpty() || !depots.isEmpty() || !rails.isEmpty() || !homes.isEmpty() || !landmarks.isEmpty())) {
+		if (this.data instanceof final ClientData data && (!stations.isEmpty() || !platforms.isEmpty() || !sidings.isEmpty() || !simplifiedRoutes.isEmpty() || !depots.isEmpty() || !rails.isEmpty() || !homes.isEmpty() || !landmarks.isEmpty())) {
 			data.stations.removeIf(station -> !stationsToKeep.contains(station.getId()));
 			data.stations.addAll(stations);
 			data.platforms.removeIf(platform -> !platformsToKeep.contains(platform.getId()));
 			data.platforms.addAll(platforms);
 			data.sidings.removeIf(siding -> !sidingsToKeep.contains(siding.getId()));
 			data.sidings.addAll(sidings);
-			((ClientData) data).simplifiedRoutes.removeIf(simplifiedRoute -> !simplifiedRoutesToKeep.contains(simplifiedRoute.getId()));
-			((ClientData) data).simplifiedRoutes.addAll(simplifiedRoutes);
+			data.simplifiedRoutes.removeIf(simplifiedRoute -> !simplifiedRoutesToKeep.contains(simplifiedRoute.getId()));
+			data.simplifiedRoutes.addAll(simplifiedRoutes);
 			data.depots.removeIf(depot -> !depotsToKeep.contains(depot.getId()));
 			data.depots.addAll(depots);
 			data.rails.removeIf(rail -> !railsToKeep.contains(rail.getHexId()));

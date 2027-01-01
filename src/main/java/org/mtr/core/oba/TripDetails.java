@@ -10,8 +10,4 @@ public final class TripDetails extends TripDetailsSchema {
 		this.frequency = frequency;
 	}
 
-	@Override
-	protected @Nullable Frequency getDefaultFrequency() {
-		return null;
-	}
 }

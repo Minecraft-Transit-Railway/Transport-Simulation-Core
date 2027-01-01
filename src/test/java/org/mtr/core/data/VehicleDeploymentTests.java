@@ -18,7 +18,7 @@ public final class VehicleDeploymentTests {
 	public void testBlockedDeploymentIsSkipped() {
 		final Vehicle vehicle = createVehicle();
 		final ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> positions = createPositionSnapshots();
-		final PathData pathData = vehicle.vehicleExtraData.immutablePath.getFirst();
+		final PathData pathData = vehicle.getVehicleExtraData().immutablePath.getFirst();
 		final VehiclePosition blocker = new VehiclePosition();
 		blocker.addSegment(0, 100, Long.MAX_VALUE);
 		putPosition(positions.getFirst(), pathData, blocker);
@@ -35,7 +35,7 @@ public final class VehicleDeploymentTests {
 		assertTrue(vehicle.tryStartUp(0, 0, positions));
 		assertTrue(vehicle.getIsOnRoute());
 
-		final PathData pathData = vehicle.vehicleExtraData.immutablePath.getFirst();
+		final PathData pathData = vehicle.getVehicleExtraData().immutablePath.getFirst();
 		final VehiclePosition reservation = Data.tryGet(positions.get(1), pathData.getOrderedPosition1(), pathData.getOrderedPosition2());
 		assertNotNull(reservation);
 		assertTrue(reservation.getClosestOverlap(0, 100, pathData.reversePositions, Long.MIN_VALUE) >= 0);

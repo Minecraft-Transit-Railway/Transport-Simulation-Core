@@ -2,7 +2,6 @@ package org.mtr.legacy.data;
 
 import org.mtr.core.data.Position;
 import org.mtr.core.data.TransportMode;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.EnumHelper;
 import org.mtr.core.tool.Utilities;
@@ -11,13 +10,12 @@ import org.mtr.legacy.generated.data.RailNodeConnectionSchema;
 
 public final class RailNodeConnection extends RailNodeConnectionSchema {
 
-	public RailNodeConnection(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public RailNodeConnection(Fields fields) {
+		super(fields);
 	}
 
 	public Position getEndPosition() {
-		return DataFixer.fromLong(node_pos);
+		return MTR3DataFixer.fromLong(node_pos);
 	}
 
 	public long getEndPositionLong() {
@@ -32,8 +30,8 @@ public final class RailNodeConnection extends RailNodeConnectionSchema {
 		return getAngle(true);
 	}
 
-	public DataFixer.RailType getRailType() {
-		return EnumHelper.valueOf(DataFixer.RailType.WOODEN, rail_type);
+	public MTR3DataFixer.RailType getRailType() {
+		return EnumHelper.valueOf(MTR3DataFixer.RailType.WOODEN, rail_type);
 	}
 
 	public TransportMode getTransportMode() {

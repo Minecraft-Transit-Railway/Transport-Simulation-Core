@@ -1,10 +1,8 @@
 package org.mtr.core.data;
 
-import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mtr.core.serializer.JsonReader;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
@@ -97,42 +95,44 @@ public final class PassengerTests {
 	}
 
 	@Test
-	public void testVehicleExtraDataPassengerSetsPerCar() {
+	public void testVehiclePassengerSetsPerCar() {
 		final ObjectArrayList<VehicleCar> vehicleCars = new ObjectArrayList<>();
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 		vehicleCars.add(new VehicleCar("car_2", 10, 2, 100, 0, 5, 0.5, 0.5));
 		vehicleCars.add(new VehicleCar("car_3", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
+		final Vehicle vehicle = new Vehicle(vehicleExtraData, null, TransportMode.TRAIN, simulator);
 
-		assertEquals(3, vehicleExtraData.passengers.size(), "Should have one set per car");
+		assertEquals(3, vehicle.passengers.size(), "Should have one set per car");
 
 		final Passenger passenger = new Passenger(simulator);
-		vehicleExtraData.passengers.get(1).add(passenger);
-		assertTrue(vehicleExtraData.passengers.get(1).contains(passenger));
-		assertFalse(vehicleExtraData.passengers.getFirst().contains(passenger));
-		assertFalse(vehicleExtraData.passengers.get(2).contains(passenger));
+		vehicle.passengers.get(1).add(passenger);
+		assertTrue(vehicle.passengers.get(1).contains(passenger));
+		assertFalse(vehicle.passengers.getFirst().contains(passenger));
+		assertFalse(vehicle.passengers.get(2).contains(passenger));
 	}
 
 	@Test
-	public void testVehicleExtraDataCopyHasEmptyPassengerSets() {
+	public void testVehiclesDoNotSharePassengerSets() {
 		final ObjectArrayList<VehicleCar> vehicleCars = new ObjectArrayList<>();
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
-		final VehicleExtraData original = VehicleExtraData.create(
+		final PathData dummyPath = new PathData(new PathData.Fields());
+		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
+		final Vehicle vehicle = new Vehicle(vehicleExtraData, null, TransportMode.TRAIN, simulator);
 
 		final Passenger passenger = new Passenger(simulator);
-		original.passengers.getFirst().add(passenger);
-		assertEquals(1, original.passengers.getFirst().size());
+		vehicle.passengers.getFirst().add(passenger);
+		assertEquals(1, vehicle.passengers.getFirst().size());
 
-		final VehicleExtraData copy = original.copy(0);
-		assertTrue(copy.passengers.getFirst().isEmpty(), "Copy must start with empty passenger sets");
+		final Vehicle other = new Vehicle(vehicleExtraData, null, TransportMode.TRAIN, simulator);
+		assertTrue(other.passengers.getFirst().isEmpty(), "Each vehicle owns its car occupancy");
 	}
 
 	@Test
@@ -140,14 +140,15 @@ public final class PassengerTests {
 		final ObjectArrayList<VehicleCar> vehicleCars = new ObjectArrayList<>();
 		vehicleCars.add(new VehicleCar("car_0", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
+		final Vehicle vehicle = new Vehicle(vehicleExtraData, null, TransportMode.TRAIN, simulator);
 
 		final Passenger passenger = new Passenger(simulator);
 		passenger.writeVehicleCache(simulator);
-		assertTrue(vehicleExtraData.passengers.getFirst().isEmpty());
+		assertTrue(vehicle.passengers.getFirst().isEmpty());
 	}
 
 	@Test
@@ -157,25 +158,26 @@ public final class PassengerTests {
 	}
 
 	@Test
-	public void testVehicleExtraDataPassengersAccessibleByCar() {
+	public void testVehiclePassengersAccessibleByCar() {
 		final ObjectArrayList<VehicleCar> vehicleCars = new ObjectArrayList<>();
 		vehicleCars.add(new VehicleCar("car_0", 10, 2, 100, 0, 5, 0.5, 0.5));
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
+		final Vehicle vehicle = new Vehicle(vehicleExtraData, null, TransportMode.TRAIN, simulator);
 
 		final Passenger passenger1 = new Passenger(simulator);
 		final Passenger passenger2 = new Passenger(simulator);
-		vehicleExtraData.passengers.getFirst().add(passenger1);
-		vehicleExtraData.passengers.getFirst().add(passenger2);
+		vehicle.passengers.getFirst().add(passenger1);
+		vehicle.passengers.getFirst().add(passenger2);
 
-		assertEquals(2, vehicleExtraData.passengers.getFirst().size(), "Car 0 should have 2 passengers");
-		assertTrue(vehicleExtraData.passengers.getFirst().contains(passenger1));
-		assertTrue(vehicleExtraData.passengers.getFirst().contains(passenger2));
-		assertFalse(vehicleExtraData.passengers.get(1).contains(passenger1), "Car 1 should not contain passenger 1");
+		assertEquals(2, vehicle.passengers.getFirst().size(), "Car 0 should have 2 passengers");
+		assertTrue(vehicle.passengers.getFirst().contains(passenger1));
+		assertTrue(vehicle.passengers.getFirst().contains(passenger2));
+		assertFalse(vehicle.passengers.get(1).contains(passenger1), "Car 1 should not contain passenger 1");
 	}
 
 	@Test

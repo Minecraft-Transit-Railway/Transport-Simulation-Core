@@ -15,7 +15,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.integration.Response;
-import org.mtr.core.serializer.JsonReader;
 import org.mtr.core.simulation.Simulator;
 
 import java.nio.charset.StandardCharsets;
@@ -28,8 +27,8 @@ import java.util.stream.Collectors;
  *
  * <p>Routes incoming requests to the right {@link Simulator} (via the {@code dimension} query
  * parameter, or all simulators when {@code dimensions=all}), parses the request body once into
- * a {@link JsonReader}, then defers to the subclass-implemented
- * {@link #getContent(String, String, Object2ObjectAVLTreeMap, JsonReader, Simulator, Consumer)}
+ * a {@link JsonObject}, then defers to the subclass-implemented
+ * {@link #getContent(String, String, Object2ObjectAVLTreeMap, JsonObject, Simulator, Consumer)}
  * which runs on the simulator thread to keep state mutation single-threaded.</p>
  */
 @Log4j2
@@ -53,10 +52,10 @@ public abstract class ServletBase extends HttpServlet {
 			asyncContext = httpServletRequest.startAsync();
 			asyncContext.setTimeout(0);
 			final JsonElement jsonElement = JsonParser.parseReader(httpServletRequest.getReader());
-			final JsonReader jsonReader = new JsonReader(jsonElement.isJsonNull() ? new JsonObject() : jsonElement);
+			final JsonObject body = jsonElement.isJsonObject() ? jsonElement.getAsJsonObject() : new JsonObject();
 
 			if (tryGetParameter(httpServletRequest, "dimensions").equals("all")) {
-				simulators.forEach(simulator -> run(httpServletRequest, null, null, jsonReader, simulator));
+				simulators.forEach(simulator -> run(httpServletRequest, null, null, body, simulator));
 				buildResponseObject(httpServletResponse, asyncContext, null, HttpResponseStatus.OK);
 			} else {
 				int dimension = 0;
@@ -70,7 +69,7 @@ public abstract class ServletBase extends HttpServlet {
 				if (dimension < 0 || dimension >= simulators.size()) {
 					buildResponseObject(httpServletResponse, asyncContext, null, HttpResponseStatus.BAD_REQUEST, "Invalid Dimension");
 				} else {
-					run(httpServletRequest, httpServletResponse, asyncContext, jsonReader, simulators.get(dimension));
+					run(httpServletRequest, httpServletResponse, asyncContext, body, simulators.get(dimension));
 				}
 			}
 		} catch (Exception e) {
@@ -97,13 +96,13 @@ public abstract class ServletBase extends HttpServlet {
 	 * @param endpoint     first path segment after the servlet's base path
 	 * @param data         second path segment (typically a hex id), or {@code ""} if absent
 	 * @param parameters   query-string parameters keyed by name
-	 * @param jsonReader   reader over the parsed request body
+	 * @param body   parsed JSON request body
 	 * @param simulator    simulator the request was routed to
 	 * @param sendResponse callback fed either the response body, or {@code null} to signal a 404
 	 */
-	protected abstract void getContent(String endpoint, String data, Object2ObjectAVLTreeMap<String, String> parameters, JsonReader jsonReader, Simulator simulator, Consumer<@Nullable JsonObject> sendResponse);
+	protected abstract void getContent(String endpoint, String data, Object2ObjectAVLTreeMap<String, String> parameters, JsonObject body, Simulator simulator, Consumer<@Nullable JsonObject> sendResponse);
 
-	private void run(HttpServletRequest httpServletRequest, @Nullable HttpServletResponse httpServletResponse, @Nullable AsyncContext asyncContext, JsonReader jsonReader, Simulator simulator) {
+	private void run(HttpServletRequest httpServletRequest, @Nullable HttpServletResponse httpServletResponse, @Nullable AsyncContext asyncContext, JsonObject body, Simulator simulator) {
 		final String endpoint;
 		final String data;
 		final String path = httpServletRequest.getPathInfo();
@@ -123,7 +122,7 @@ public abstract class ServletBase extends HttpServlet {
 			}
 		});
 
-		simulator.run(() -> getContent(endpoint, data, parameters, jsonReader, simulator, (@Nullable JsonObject jsonObject) -> {
+		simulator.run(() -> getContent(endpoint, data, parameters, body, simulator, (@Nullable JsonObject jsonObject) -> {
 			if (httpServletResponse != null && asyncContext != null) {
 				buildResponseObject(httpServletResponse, asyncContext, jsonObject, jsonObject == null ? HttpResponseStatus.NOT_FOUND : HttpResponseStatus.OK, endpoint, data);
 			}

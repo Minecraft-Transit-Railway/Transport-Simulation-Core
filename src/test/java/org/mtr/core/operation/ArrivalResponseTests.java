@@ -1,10 +1,8 @@
 package org.mtr.core.operation;
 
 import org.mtr.core.data.*;
-import org.mtr.core.serializer.JsonReader;
 import org.mtr.core.simulation.Simulator;
 
-import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.junit.jupiter.api.Test;
 
@@ -21,19 +19,20 @@ public final class ArrivalResponseTests {
 		vehicleCars.add(new VehicleCar("car_1", 10, 2, 100, 0, 5, 0.5, 0.5));
 
 		final ObjectArrayList<PathData> emptyPath = new ObjectArrayList<>();
-		final PathData dummyPath = new PathData(new JsonReader(new JsonObject()));
+		final PathData dummyPath = new PathData(new PathData.Fields());
 		final VehicleExtraData vehicleExtraData = VehicleExtraData.create(
 			0, 0, 10, vehicleCars, emptyPath, emptyPath, emptyPath, dummyPath, false, 0.1, 0.1, false, 0, 0
 		);
 
 		final Simulator simulator = new Simulator("test", new String[]{"test"}, Paths.get("build/test-data-arrival"), false);
 		final Passenger passenger = new Passenger(simulator);
-		vehicleExtraData.passengers.get(0).add(passenger);
+		final Vehicle vehicle = new Vehicle(vehicleExtraData, null, TransportMode.TRAIN, simulator);
+		vehicle.passengers.get(0).add(passenger);
 
 		final Route route = new Route(TransportMode.TRAIN, simulator);
 		final Platform platform = new Platform(new Position(0, 0, 0), new Position(10, 0, 0), TransportMode.TRAIN, simulator);
 		final ArrivalResponse arrivalResponse = new ArrivalResponse("dest", 1000, 2000, 0, true, 0, 0, route, platform);
-		arrivalResponse.setCarDetails(vehicleCars, vehicleExtraData.passengers);
+		arrivalResponse.setCarDetails(vehicleCars, vehicle.passengers);
 
 		assertEquals(2, arrivalResponse.getCarCount(), "Should have 2 cars");
 		final double[] carCounts = {0, 0};

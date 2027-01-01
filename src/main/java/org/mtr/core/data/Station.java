@@ -4,11 +4,12 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.objects.ObjectAVLTreeSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.StationSchema;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.legacy.data.DataFixer;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.function.Function;
 
@@ -23,15 +24,25 @@ import java.util.function.Function;
  */
 public final class Station extends StationSchema {
 
+	public final ObjectArraySet<Platform> savedRails = new ObjectArraySet<>();
+
 	public final ObjectAVLTreeSet<Station> connectedStations = new ObjectAVLTreeSet<>();
 
 	public Station(Data data) {
 		super(TransportMode.values()[0], data);
 	}
 
-	public Station(ReaderBase readerBase, Data data) {
-		super(DataFixer.convertStation(readerBase), data);
-		updateData(readerBase);
+	public Station(Fields fields, Data data) {
+		super(fields, data);
+	}
+
+	public Station(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
+	}
+
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
 	}
 
 	public long getZone1() {

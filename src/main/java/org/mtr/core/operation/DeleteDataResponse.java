@@ -2,12 +2,12 @@ package org.mtr.core.operation;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.ClientData;
-import org.mtr.core.data.Data;
 import org.mtr.core.data.Position;
 import org.mtr.core.generated.operation.DeleteDataResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
 
+import java.io.IOException;
 import java.util.function.Consumer;
 
 public final class DeleteDataResponse extends DeleteDataResponseSchema {
@@ -15,12 +15,15 @@ public final class DeleteDataResponse extends DeleteDataResponseSchema {
 	public DeleteDataResponse() {
 	}
 
-	public DeleteDataResponse(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public DeleteDataResponse(Fields fields) {
+		super(fields);
 	}
 
-	public void write(Data data) {
+	public DeleteDataResponse(MessageUnpacker in) throws IOException {
+		super(in);
+	}
+
+	public void write(ClientData data) {
 		data.stations.removeIf(station -> stationIds.contains(station.getId()));
 		data.platforms.removeIf(platform -> platformIds.contains(platform.getId()));
 		data.sidings.removeIf(siding -> sidingIds.contains(siding.getId()));
@@ -30,9 +33,7 @@ public final class DeleteDataResponse extends DeleteDataResponseSchema {
 		data.rails.removeIf(rail -> railIds.contains(rail.getHexId()));
 		data.homes.removeIf(home -> homeIds.contains(home.getId()));
 		data.landmarks.removeIf(landmark -> landmarkIds.contains(landmark.getId()));
-		if (data instanceof ClientData) {
-			((ClientData) data).simplifiedRoutes.removeIf(simplifiedRoute -> routeIds.contains(simplifiedRoute.getId()));
-		}
+		data.simplifiedRoutes.removeIf(simplifiedRoute -> routeIds.contains(simplifiedRoute.getId()));
 		data.sync();
 	}
 

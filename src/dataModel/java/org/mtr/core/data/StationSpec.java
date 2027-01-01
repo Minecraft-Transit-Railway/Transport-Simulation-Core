@@ -1,0 +1,22 @@
+package org.mtr.core.data;
+
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.GenerateRequestDto;
+import org.mtr.core.generator.javadsl.JavaExtends;
+import org.mtr.core.generator.javadsl.SavedEntity;
+
+@Generate
+@SavedEntity
+@GenerateRequestDto
+@JavaExtends(AreaBase.class)
+public class StationSpec extends AreaBaseSpec {
+
+	long zone1;
+
+	long zone2;
+
+	long zone3;
+
+	ObjectArrayList<StationExit> exits;
+}

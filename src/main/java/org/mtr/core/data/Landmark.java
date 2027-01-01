@@ -1,7 +1,5 @@
 package org.mtr.core.data;
 
-import org.mtr.core.generated.data.LandmarkSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Utilities;
 
@@ -38,7 +36,7 @@ import java.util.Random;
  * @see #reserveVisit(long)
  * @see #writeVisitCache(long, long)
  */
-public final class Landmark extends LandmarkSchema {
+public final class Landmark extends LandmarkCommon {
 
 	/**
 	 * New reservations made this tick (resets to 0 at the start of each tick). Used alongside
@@ -78,18 +76,22 @@ public final class Landmark extends LandmarkSchema {
 	 * Create a new empty landmark in the given simulation or client context.
 	 */
 	public Landmark(Data data) {
-		super(TransportMode.values()[0], data);
+		super(data);
 	}
 
 	/**
 	 * Deserialisation constructor used by the wire / on-disk layer.
 	 *
-	 * @param readerBase source to read persisted data from
+	 * @param fields decoded fields
 	 * @param data       the simulation engine or client data container
 	 */
-	public Landmark(ReaderBase readerBase, Data data) {
-		super(readerBase, data);
-		updateData(readerBase);
+	public Landmark(Fields fields, Data data) {
+		super(fields, data);
+	}
+
+	@Override
+	public boolean applyRequestFields(Request request) {
+		return super.applyRequestFields(request);
 	}
 
 	/**
@@ -102,26 +104,6 @@ public final class Landmark extends LandmarkSchema {
 		addedVisitorsThisTick = 0;
 	}
 
-	public boolean getUseRealTime() {
-		return useRealTime;
-	}
-
-	public long getDensity(int hour) {
-		return hour >= 0 && hour < Math.min(Utilities.HOURS_PER_DAY, densities.size()) ? densities.getLong(hour) : 0;
-	}
-
-	public void setUseRealTime(boolean useRealTime) {
-		this.useRealTime = useRealTime;
-	}
-
-	public void setDensity(int hour, int density) {
-		if (hour >= 0 && hour < Utilities.HOURS_PER_DAY) {
-			while (densities.size() < Utilities.HOURS_PER_DAY) {
-				densities.add(0);
-			}
-			densities.set(hour, Math.max(0, density));
-		}
-	}
 
 	/**
 	 * Mark the time-division slots from {@code startTime} to {@code endTime} as occupied by one

@@ -5,21 +5,26 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.NameColorDataBase;
 import org.mtr.core.data.Position;
 import org.mtr.core.data.Rail;
 import org.mtr.core.generated.operation.DeleteDataRequestSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class DeleteDataRequest extends DeleteDataRequestSchema {
 
 	public DeleteDataRequest() {
 	}
 
-	public DeleteDataRequest(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public DeleteDataRequest(Fields fields) {
+		super(fields);
+	}
+
+	public DeleteDataRequest(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public DeleteDataRequest addStationId(long stationId) {
@@ -90,6 +95,8 @@ public final class DeleteDataRequest extends DeleteDataRequestSchema {
 			}
 		}));
 		railIds.forEach(railId -> delete(simulator.railIdMap.get(railId), simulator.rails, railId, deleteDataResponse.getRailIds(), railNodePositionsToUpdate));
+		// A rail edit can isolate a node without removing the block or its signals.
+		railNodePositions.forEach(simulator.railNodes::removeNode);
 		railNodePositions.forEach(railNodePosition -> simulator.positionsToRail.getOrDefault(railNodePosition, new Object2ObjectOpenHashMap<>()).values().forEach(rail -> delete(rail, simulator.rails, rail.getHexId(), deleteDataResponse.getRailIds(), railNodePositionsToUpdate)));
 		homeIds.forEach(homeId -> delete(homeId, simulator.homes, deleteDataResponse.getHomeIds()));
 		landmarkIds.forEach(landmarkId -> delete(landmarkId, simulator.landmarks, deleteDataResponse.getLandmarkIds()));
@@ -111,8 +118,8 @@ public final class DeleteDataRequest extends DeleteDataRequestSchema {
 	}
 
 	private static void delete(@Nullable Rail rail, ObjectArraySet<Rail> rails, String railId, ObjectArrayList<String> railsIdsToUpdate, ObjectArraySet<Position> railNodePositionsToUpdate) {
-		if (rail != null) {
-			rails.remove(rail);
+		if (rail != null && rails.remove(rail)) {
+			rail.invalidateColorGroupsBeforeRemoval();
 			railsIdsToUpdate.add(railId);
 			rail.writePositions(railNodePositionsToUpdate);
 		}

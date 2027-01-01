@@ -1,22 +1,19 @@
 package org.mtr.core.data;
 
 import org.jspecify.annotations.Nullable;
-import org.mtr.core.generated.data.PositionSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Vector;
 
 /**
  * Immutable {@code (x, y, z)} integer block position in a Minecraft world.
  *
  * <p>Used throughout the simulator as the canonical key for rails, platforms, station areas and
- * any other voxel-aligned reference. Backed by the schema-generated {@link PositionSchema} so
- * the same shape round-trips through JSON / MessagePack persistence.</p>
+ * any other voxel-aligned reference. The generated PositionSchema handles persistence.</p>
  *
  * <p>Equality / ordering / hashing are by {@code (x, y, z)}; {@link #compareTo(Position)} sorts
  * by {@code x}, then {@code y}, then {@code z} so positions can live in {@code AVLTreeMap}-keyed
  * structures with predictable iteration order.</p>
  */
-public class Position extends PositionSchema implements Comparable<Position> {
+public record Position(long x, long y, long z) implements Comparable<Position> {
 
 	// Bit-packing constants for hashCode(). 12 bits of x, 8 bits of y, 12 bits of z fits a single
 	// 32-bit int — enough spread for typical Minecraft chunk-aligned positions while keeping the
@@ -30,20 +27,8 @@ public class Position extends PositionSchema implements Comparable<Position> {
 	private static final int X_HASH_SHIFT = Y_HASH_BITS + Z_HASH_BITS;
 	private static final int Y_HASH_SHIFT = Z_HASH_BITS;
 
-	/**
-	 * Construct an explicit position.
-	 */
-	public Position(long x, long y, long z) {
-		super(x, y, z);
-	}
-
-	/**
-	 * Deserialisation constructor used by the wire / on-disk layer.
-	 */
-	public Position(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
-	}
+	public static final Position ZERO = new Position(0, 0, 0);
+	public static final Position DEFAULT = ZERO;
 
 	/**
 	 * Snap a continuous {@link Vector} down to its containing block (floor on each axis).
@@ -124,13 +109,16 @@ public class Position extends PositionSchema implements Comparable<Position> {
 		return new Position(Math.max(position1.x, position2.x), Math.max(position1.y, position2.y), Math.max(position1.z, position2.z));
 	}
 
-	@Override
-	public boolean equals(Object obj) {
-		if (obj instanceof final Position other) {
-			return x == other.x && y == other.y && z == other.z;
-		} else {
-			return super.equals(obj);
+	/** TSC rail storage only. Signed X26/Y12/Z26, with Z in the file bucket bits. */
+	public long toRailNodeKey() {
+		if (x < -(1L << 25) || x >= 1L << 25 || y < -2048 || y >= 2048 || z < -(1L << 25) || z >= 1L << 25) {
+			throw new IllegalArgumentException("Position outside the rail node key range: " + this);
 		}
+		return (x << 38) | ((y & 0xFFFL) << 26) | (z & 0x3FFFFFFL);
+	}
+
+	public static Position fromRailNodeKey(long key) {
+		return new Position(key >> 38, key << 26 >> 52, key << 38 >> 38);
 	}
 
 	@Override

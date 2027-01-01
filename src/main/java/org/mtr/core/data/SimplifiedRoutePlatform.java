@@ -1,7 +1,9 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.SimplifiedRoutePlatformSchema;
-import org.mtr.core.serializer.ReaderBase;
+
+import java.io.IOException;
 
 public final class SimplifiedRoutePlatform extends SimplifiedRoutePlatformSchema {
 
@@ -9,8 +11,12 @@ public final class SimplifiedRoutePlatform extends SimplifiedRoutePlatformSchema
 		super(platformId, stationId, destination, stationName);
 	}
 
-	public SimplifiedRoutePlatform(ReaderBase readerBase) {
-		super(readerBase);
+	public SimplifiedRoutePlatform(Fields fields) {
+		super(fields);
+	}
+
+	public SimplifiedRoutePlatform(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public long getPlatformId() {

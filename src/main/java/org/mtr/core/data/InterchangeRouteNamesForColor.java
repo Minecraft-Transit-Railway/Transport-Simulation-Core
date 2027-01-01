@@ -1,9 +1,10 @@
 package org.mtr.core.data;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.InterchangeRouteNamesForColorSchema;
-import org.mtr.core.serializer.ReaderBase;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.function.Consumer;
 
@@ -13,9 +14,12 @@ public final class InterchangeRouteNamesForColor extends InterchangeRouteNamesFo
 		super(color);
 	}
 
-	public InterchangeRouteNamesForColor(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public InterchangeRouteNamesForColor(Fields fields) {
+		super(fields);
+	}
+
+	public InterchangeRouteNamesForColor(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public void forEach(Consumer<String> consumer) {

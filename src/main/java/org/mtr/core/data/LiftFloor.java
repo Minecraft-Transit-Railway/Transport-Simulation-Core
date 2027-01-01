@@ -1,38 +1,10 @@
 package org.mtr.core.data;
 
-import org.mtr.core.generated.data.LiftFloorSchema;
-import org.mtr.core.serializer.ReaderBase;
+public record LiftFloor(Position position, String number, String description) {
 
-public class LiftFloor extends LiftFloorSchema {
+	public static final LiftFloor DEFAULT = new LiftFloor(Position.ZERO);
 
 	public LiftFloor(Position position) {
-		super(position);
-	}
-
-	public LiftFloor(Position position, String number, String description) {
-		super(position);
-		setNumberAndDescription(number, description);
-	}
-
-	public LiftFloor(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
-	}
-
-	public Position getPosition() {
-		return position;
-	}
-
-	public String getNumber() {
-		return number;
-	}
-
-	public String getDescription() {
-		return description;
-	}
-
-	public void setNumberAndDescription(String number, String description) {
-		this.number = number;
-		this.description = description;
+		this(position, "", "");
 	}
 }

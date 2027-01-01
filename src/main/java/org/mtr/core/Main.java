@@ -1,6 +1,5 @@
 package org.mtr.core;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import lombok.extern.log4j.Log4j2;
 import org.eclipse.jetty.servlet.ServletHolder;
@@ -9,6 +8,7 @@ import org.mtr.core.data.Depot;
 import org.mtr.core.generated.WebserverResources;
 import org.mtr.core.servlet.*;
 import org.mtr.core.simulation.Simulator;
+import org.mtr.core.simulation.StorageRegistry;
 import org.mtr.core.tool.Utilities;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
@@ -79,13 +79,17 @@ public class Main {
 			}
 
 			final Main main = new Main(Objects.requireNonNull(mainArguments.rootPath), mainArguments.webserverPort, mainArguments.threadedSimulation, mainArguments.threadedFileLoading, null, Objects.requireNonNull(mainArguments.dimensions));
-			main.readConsoleInput();
+			try {
+				main.readConsoleInput();
+			} finally {
+				main.stop();
+			}
 		} catch (ParameterException e) {
 			commandLine.usage(System.out);
 			log.error("Failed to parse arguments: {}", e.getMessage(), e);
 		} catch (Exception e) {
-			commandLine.usage(System.out);
-			log.error("Failed to start simulation", e);
+			log.error("Simulation failed", e);
+			System.exit(1);
 		}
 	}
 
@@ -101,14 +105,12 @@ public class Main {
 	 * @param dimensions               one or more dimension identifiers to load
 	 */
 	public Main(Path rootPath, int webserverPort, boolean threadedSimulation, boolean threadedFileLoading, @Nullable Consumer<Webserver> additionalWebserverSetup, String... dimensions) {
-		final ObjectArrayList<Simulator> tempSimulators = new ObjectArrayList<>();
+		this(new StorageRegistry(), rootPath, webserverPort, threadedSimulation, threadedFileLoading, additionalWebserverSetup, dimensions);
+	}
 
+	public Main(StorageRegistry registry, Path rootPath, int webserverPort, boolean threadedSimulation, boolean threadedFileLoading, @Nullable Consumer<Webserver> additionalWebserverSetup, String... dimensions) {
 		log.info("Loading files...");
-		for (final String dimension : dimensions) {
-			tempSimulators.add(new Simulator(dimension, dimensions, rootPath, threadedFileLoading));
-		}
-
-		simulators = new ObjectImmutableList<>(tempSimulators);
+		simulators = Simulator.loadAll(rootPath, dimensions, threadedFileLoading, registry);
 
 		if (webserverPort > 0) {
 			webserver = new Webserver(webserverPort);
@@ -143,11 +145,14 @@ public class Main {
 
 	/**
 	 * Forward a client-to-server message into one or all simulators.
+	 * A single recipient takes ownership of mutable input. Broadcasts share one payload and
+	 * callback between simulator threads. The payload must stay read-only, including its nested
+	 * values, and the callback must support a call from each recipient.
 	 *
 	 * @param worldIndex  0-based dimension index, or {@code null} to broadcast to every simulator
 	 * @param queueObject opaque message payload, dispatched onto the target simulator's thread
 	 */
-	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject queueObject) {
+	public void sendMessageC2S(@Nullable Integer worldIndex, QueueObject<?> queueObject) {
 		if (worldIndex == null) {
 			simulators.forEach(simulator -> simulator.sendMessageC2S(queueObject));
 		} else if (worldIndex >= 0 && worldIndex < simulators.size()) {
@@ -161,14 +166,14 @@ public class Main {
 	 * @param worldIndex 0-based dimension index; out-of-range values are silently ignored
 	 * @param callback   invoked once per drained message
 	 */
-	public void processMessagesS2C(int worldIndex, Consumer<QueueObject> callback) {
+	public void processMessagesS2C(int worldIndex, Consumer<QueueObject<?>> callback) {
 		if (worldIndex >= 0 && worldIndex < simulators.size()) {
 			simulators.get(worldIndex).processMessagesS2C(callback);
 		}
 	}
 
 	/**
-	 * Persist the current state of every simulator to disk.
+	 * Request a configuration save on the next simulation step in every dimension.
 	 */
 	public void save() {
 		simulators.forEach(Simulator::save);
@@ -181,18 +186,42 @@ public class Main {
 	public void stop() {
 		log.info("Stopping...");
 
+		RuntimeException failure = null;
 		if (webserver != null) {
-			webserver.stop();
+			try {
+				webserver.stop();
+			} catch (RuntimeException e) {
+				failure = e;
+			}
 		}
 
-		if (scheduledExecutorService != null) {
-			scheduledExecutorService.shutdown();
-			Utilities.awaitTermination(scheduledExecutorService);
-		}
+		boolean interrupted = Thread.interrupted();
+		try {
+			if (scheduledExecutorService != null) {
+				scheduledExecutorService.shutdown();
+				while (!scheduledExecutorService.isTerminated()) {
+					Utilities.awaitTermination(scheduledExecutorService);
+					interrupted |= Thread.interrupted();
+				}
+			}
 
-		log.info("Starting full save...");
-		simulators.forEach(Simulator::stop);
-		log.info("Stopped");
+			log.info("Starting full save...");
+			for (final Simulator simulator : simulators) {
+				try {
+					simulator.stop();
+				} catch (RuntimeException e) {
+					if (failure == null) failure = e;
+					else failure.addSuppressed(e);
+				}
+			}
+			if (failure != null) {
+				log.error("Simulation stopped with errors", failure);
+				throw failure;
+			}
+			log.info("Stopped");
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt();
+		}
 	}
 
 	private void readConsoleInput() {
@@ -202,16 +231,12 @@ public class Main {
 			try {
 				final String line = reader.readLine();
 				if (line == null) {
-					// Stdin closed (e.g. nohup'd background process) — keep ticking, no commands available.
-					stop();
+					// EOF and explicit stop commands both leave through the same shutdown path.
 					return;
 				}
 				final String[] input = line.trim().toLowerCase(Locale.ENGLISH).replaceAll("[^a-z ]", "").split(" ");
 				switch (input[0]) {
-					case "exit", "stop", "quit" -> {
-						stop();
-						return;
-					}
+					case "exit", "stop", "quit" -> { return; }
 					case "save", "save-all" -> save();
 					case "generate", "regenerate" -> {
 						final StringBuilder generateKey = new StringBuilder();
@@ -224,7 +249,6 @@ public class Main {
 				}
 			} catch (Exception e) {
 				log.error("Failed to read console input", e);
-				stop();
 				return;
 			}
 		}

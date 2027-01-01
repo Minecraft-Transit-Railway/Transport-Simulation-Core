@@ -1,18 +1,23 @@
 package org.mtr.core.operation;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.Depot;
 import org.mtr.core.generated.operation.DepotOperationByNameSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
+
+import java.io.IOException;
 
 public final class DepotOperationByName extends DepotOperationByNameSchema {
 
 	public DepotOperationByName() {
 	}
 
-	public DepotOperationByName(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public DepotOperationByName(Fields fields) {
+		super(fields);
+	}
+
+	public DepotOperationByName(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	public void setFilter(String filter) {

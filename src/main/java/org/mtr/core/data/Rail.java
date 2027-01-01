@@ -3,16 +3,27 @@ package org.mtr.core.data;
 import it.unimi.dsi.fastutil.doubles.DoubleDoubleImmutablePair;
 import it.unimi.dsi.fastutil.ints.IntAVLTreeSet;
 import it.unimi.dsi.fastutil.longs.Long2LongAVLTreeMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongConsumer;
 import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.*;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
+import org.mtr.core.data.TrainSignaling.ConflictResource;
 import org.mtr.core.generated.data.RailSchema;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * One physical track segment in the world &mdash; the building block every {@link Vehicle}
@@ -32,7 +43,10 @@ import org.mtr.core.tool.Utilities;
  */
 public final class Rail extends RailSchema {
 
+	private @Nullable String storageKey;
 	private long manualBlockCooldown;
+	private @Nullable ConflictResource pathTrack;
+	private @Nullable Long2ObjectOpenHashMap<ConflictResource> pathColorGroups;
 
 	public final double speedLimit1MetersPerMillisecond;
 	public final double speedLimit2MetersPerMillisecond;
@@ -50,6 +64,39 @@ public final class Rail extends RailSchema {
 	private final boolean reversePositions;
 
 	private static final int MANUAL_BLOCK_DURATION = 1000;
+	private static final java.util.HexFormat STORAGE_HEX = java.util.HexFormat.of().withUpperCase();
+
+	@Override
+	public String getStorageKey() {
+		if (storageKey == null) storageKey = storageKey(position1, position2);
+		return storageKey;
+	}
+
+	/** Preserve the existing endpoint order. Comparing packed longs would reorder negative Y or Z. */
+	public static String storageKey(Position first, Position second) {
+		final boolean reverse = first.compareTo(second) > 0;
+		return STORAGE_HEX.toHexDigits((reverse ? second : first).toRailNodeKey()) + "-" +
+				STORAGE_HEX.toHexDigits((reverse ? first : second).toRailNodeKey());
+	}
+
+	{
+		// Older lists may contain the same connection several times.
+		if (signalColors.size() > 1) setSignalColors(signalColorSet());
+		reversePositions = position1.compareTo(position2) > 0;
+		railMath = reversePositions ? new RailMath(
+			position2, angle2,
+			position1, angle1,
+			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
+			tiltAngleDegrees2, tiltAngleDistance2a, tiltAngleDegrees2a, tiltAngleDegrees2b, tiltAngleDistance2b, tiltAngleDegreesMiddle, tiltAngleDistance1b, tiltAngleDegrees1b, tiltAngleDegrees1a, tiltAngleDistance1a, tiltAngleDegrees1
+		) : new RailMath(
+			position1, angle1,
+			position2, angle2,
+			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
+			tiltAngleDegrees1, tiltAngleDistance1a, tiltAngleDegrees1a, tiltAngleDegrees1b, tiltAngleDistance1b, tiltAngleDegreesMiddle, tiltAngleDistance2b, tiltAngleDegrees2b, tiltAngleDegrees2a, tiltAngleDistance2a, tiltAngleDegrees2
+		);
+		speedLimit1MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit1);
+		speedLimit2MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit2);
+	}
 
 	public static Rail newRail(Position position1, Angle angle1, Position position2, Angle angle2, Shape shape, double verticalRadius, long tiltPoints, double tiltAngleDegrees1, double tiltAngleDistance1a, double tiltAngleDegrees1a, double tiltAngleDegrees1b, double tiltAngleDistance1b, double tiltAngleDegreesMiddle, double tiltAngleDistance2b, double tiltAngleDegrees2b, double tiltAngleDegrees2a, double tiltAngleDistance2a, double tiltAngleDegrees2, ObjectArrayList<String> styles, long speedLimit1, long speedLimit2, boolean isPlatform, boolean isSiding, boolean canAccelerate, boolean canConnectRemotely, boolean canHaveSignal, TransportMode transportMode) {
 		return new Rail(
@@ -143,41 +190,27 @@ public final class Rail extends RailSchema {
 			speedLimit1, speedLimit2,
 			isPlatform, isSiding, canAccelerate, canTurnBack, canConnectRemotely, canHaveSignal, transportMode
 		);
-		reversePositions = position1.compareTo(position2) > 0;
-		railMath = reversePositions ? new RailMath(
-			position2, angle2,
-			position1, angle1,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees2, tiltAngleDistance2a, tiltAngleDegrees2a, tiltAngleDegrees2b, tiltAngleDistance2b, tiltAngleDegreesMiddle, tiltAngleDistance1b, tiltAngleDegrees1b, tiltAngleDegrees1a, tiltAngleDistance1a, tiltAngleDegrees1
-		) : new RailMath(
-			position1, angle1,
-			position2, angle2,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees1, tiltAngleDistance1a, tiltAngleDegrees1a, tiltAngleDegrees1b, tiltAngleDistance1b, tiltAngleDegreesMiddle, tiltAngleDistance2b, tiltAngleDegrees2b, tiltAngleDegrees2a, tiltAngleDistance2a, tiltAngleDegrees2
-		);
-		speedLimit1MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit1);
-		speedLimit2MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit2);
 		this.styles.addAll(styles);
 		stylesMigratedLegacy = true;
 	}
 
-	public Rail(ReaderBase readerBase) {
-		super(readerBase);
-		reversePositions = position1.compareTo(position2) > 0;
-		railMath = reversePositions ? new RailMath(
-			position2, angle2,
-			position1, angle1,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees2, tiltAngleDistance2a, tiltAngleDegrees2a, tiltAngleDegrees2b, tiltAngleDistance2b, tiltAngleDegreesMiddle, tiltAngleDistance1b, tiltAngleDegrees1b, tiltAngleDegrees1a, tiltAngleDistance1a, tiltAngleDegrees1
-		) : new RailMath(
-			position1, angle1,
-			position2, angle2,
-			shape, verticalRadius, (int) Utilities.clampSafe(tiltPoints, 2, 7),
-			tiltAngleDegrees1, tiltAngleDistance1a, tiltAngleDegrees1a, tiltAngleDegrees1b, tiltAngleDistance1b, tiltAngleDegreesMiddle, tiltAngleDistance2b, tiltAngleDegrees2b, tiltAngleDegrees2a, tiltAngleDistance2a, tiltAngleDegrees2
+	public Rail(Request request) {
+		this(
+			request.position1(), request.angle1(), request.position2(), request.angle2(),
+			request.shape(), request.verticalRadius(), request.tiltPoints(),
+			request.tiltAngleDegrees1(), request.tiltAngleDistance1a(), request.tiltAngleDegrees1a(), request.tiltAngleDegrees1b(), request.tiltAngleDistance1b(),
+			request.tiltAngleDegreesMiddle(), request.tiltAngleDistance2b(), request.tiltAngleDegrees2b(), request.tiltAngleDegrees2a(), request.tiltAngleDistance2a(), request.tiltAngleDegrees2(),
+			request.styles(), request.speedLimit1(), request.speedLimit2(),
+			request.isPlatform(), request.isSiding(), request.canAccelerate(), request.canTurnBack(), request.canConnectRemotely(), request.canHaveSignal(), request.transportMode()
 		);
-		speedLimit1MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit1);
-		speedLimit2MetersPerMillisecond = Utilities.kilometersPerHourToMetersPerMillisecond(speedLimit2);
-		updateData(readerBase);
+	}
+
+	public Rail(Fields fields) {
+		super(fields);
+	}
+
+	public Rail(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	/**
@@ -334,7 +367,10 @@ public final class Rail extends RailSchema {
 	public void tick2(long millisElapsed) {
 		if (manualBlockCooldown > 0) {
 			if (isNotBlocked(preBlockedVehicleIds, 0) && isNotBlocked(currentlyBlockedVehicleIds, 0) && isNotBlocked(preBlockedVehicleIdsOld, 0) && isNotBlocked(currentlyBlockedVehicleIdsOld, 0)) {
-				manualBlockColors.forEach(color -> reserveRail(0, color, new ObjectOpenHashSet<>(), this, true));
+				manualBlockColors.forEach(color -> {
+					final ConflictResource group = pathColorGroups == null ? null : pathColorGroups.get(color);
+					if (group == null || !group.isHeld()) reserveRail(0, color, new ObjectOpenHashSet<>(), this, true);
+				});
 			}
 			manualBlockCooldown = Math.max(0, manualBlockCooldown - millisElapsed);
 		}
@@ -380,7 +416,7 @@ public final class Rail extends RailSchema {
 	/**
 	 * If a rail is a platform or siding, check to see if the corresponding platform or siding exists. Otherwise, create it. Look for connecting rails and update their tilt angles.
 	 */
-	public void checkOrCreateSavedRailAndUpdateTiltAngles(Data data, ObjectArrayList<Platform> platformsToAdd, ObjectArrayList<Siding> sidingsToAdd, ObjectArrayList<Rail> railsToUpdate) {
+	public void checkOrCreateSavedRailAndUpdateTiltAngles(Simulator data, ObjectArrayList<Platform> platformsToAdd, ObjectArrayList<? super Siding> sidingsToAdd, ObjectArrayList<Rail> railsToUpdate) {
 		if (isPlatform && data.platforms.stream().noneMatch(platform -> platform.containsPos(position1) && platform.containsPos(position2))) {
 			final Platform platform = new Platform(position1, position2, transportMode, data);
 			data.platforms.add(platform);
@@ -401,10 +437,31 @@ public final class Rail extends RailSchema {
 		return new ObjectImmutableList<>(styles);
 	}
 
+	/** Keep the instance referenced by published routes, simple reservations and manual blocks. */
+	public boolean tryApplyStyles(Request request) {
+		// Request includes every editable field. Compare with just the proposed styles substituted.
+		if (!new Request(copy(this, request.styles())).equals(request)) return false;
+		return applyRequestFields(request);
+	}
+
 	public IntAVLTreeSet getSignalColors() {
 		final IntAVLTreeSet returnSet = new IntAVLTreeSet();
 		signalColors.forEach(color -> returnSet.add((int) color));
 		return returnSet;
+	}
+
+	/** Publish both indexes immediately so later edits in the same batch see the replacement. */
+	public void replace(Data data) {
+		final Rail previous = data.railIdMap.put(getHexId(), this);
+		if (previous != null && previous != this) {
+			copySignalColors(previous);
+			// Replacing a link preserves both endpoints and its colors. Old plans may still use its locks.
+			pathTrack = previous.pathTrack;
+			pathColorGroups = previous.pathColorGroups == null ? null : previous.pathColorGroups.clone();
+			data.rails.remove(previous);
+		}
+		data.rails.add(this);
+		writePositionsToRailCache(data.positionsToRail);
 	}
 
 	public void copySignalColors(Rail rail) {
@@ -420,24 +477,54 @@ public final class Rail extends RailSchema {
 		currentlyBlockedVehicleIds.keySet().forEach(consumer);
 	}
 
-	public void applyModification(SignalModification signalModification) {
-		if (matchesPositions(signalModification)) {
-			if (signalModification.getIsClearAll()) {
-				signalColors.clear();
-			} else {
-				signalColors.removeIf(signalModification.getSignalColorsRemove()::contains);
-			}
-			signalModification.getSignalColorsAdd().forEach(signalColors::add);
+	/** For initial construction and legacy import. Use SignalModification.tryApply for live edits. */
+	public void applyModification(SignalModification modification) {
+		if (!matchesPositions(modification)) return;
+		final LongSet colors = signalColorSet();
+		modification.applyTo(colors);
+		setSignalColors(colors);
+	}
+
+	LongSet signalColorSet() {
+		return new LongLinkedOpenHashSet(signalColors);
+	}
+
+	boolean hasSameSignalColors(LongSet colors) {
+		return signalColors.size() == colors.size() && colors.containsAll(signalColors);
+	}
+
+	void setSignalColors(LongSet colors) {
+		signalColors.clear();
+		signalColors.addAll(colors);
+	}
+
+	/** Drop only the cached components that can split. Published blocks retain their lock sets. */
+	public void invalidateColorGroupsBeforeRemoval() {
+		if (pathColorGroups == null) return;
+		for (final long color : signalColors) {
+			if (!pathColorGroups.containsKey(color)) continue;
+			final Set<Rail> members = new HashSet<>();
+			members.add(this);
+			expandColorGroup(color, members);
+			for (final Rail rail : members) if (rail != this) rail.forgetColorGroup(color);
 		}
 	}
 
-	/**
-	 * If the rail hasn't been migrated yet, add the default style (to prevent it from not rendering)
-	 */
-	public void checkMigrationStatus() {
-		if (!stylesMigratedLegacy && styles.isEmpty()) {
-			styles.add("default");
-			stylesMigratedLegacy = true;
+	void forgetColorGroup(long color) {
+		if (pathColorGroups != null) pathColorGroups.remove(color);
+	}
+
+	boolean hasManualBlockRequest() {
+		return manualBlockCooldown > 0 && !manualBlockColors.isEmpty();
+	}
+
+	// Include the seeds even when they are about to receive the color for the first time.
+	static void expandColorGroup(long color, Set<Rail> members) {
+		final ArrayDeque<Rail> pending = new ArrayDeque<>(members);
+		while (!pending.isEmpty()) {
+			final Rail rail = pending.removeFirst();
+			for (final Rail next : rail.connectedRails1) if (next.signalColors.contains(color) && members.add(next)) pending.add(next);
+			for (final Rail next : rail.connectedRails2) if (next.signalColors.contains(color) && members.add(next)) pending.add(next);
 		}
 	}
 
@@ -450,7 +537,83 @@ public final class Rail extends RailSchema {
 		manualBlockColors.addAll(colors.isEmpty() ? signalColors : colors);
 	}
 
+	// Materialize only colors touched by a published route.
+	// Always index the complete route. Return false on a repeated rail or a separated visit to a group.
+	boolean indexRouteResources(Map<ConflictResource, Integer> lastSections, int index) {
+		if (pathTrack == null) pathTrack = new ConflictResource();
+		boolean singleVisit = lastSections.put(pathTrack, index) == null;
+		for (final long color : signalColors) {
+			if (pathColorGroups == null || !pathColorGroups.containsKey(color)) {
+				final ConflictResource group = new ConflictResource();
+				final Set<Rail> members = new HashSet<>();
+				members.add(this);
+				expandColorGroup(color, members);
+				for (final Rail rail : members) {
+					if (rail.pathColorGroups == null) rail.pathColorGroups = new Long2ObjectOpenHashMap<>();
+					rail.pathColorGroups.putIfAbsent(color, group);
+				}
+			}
+			final Integer previous = lastSections.put(pathColorGroups.get(color), index);
+			if (previous != null && previous != index - 1) singleVisit = false;
+		}
+		return singleVisit;
+	}
+
+	boolean hasSignalColors() {
+		return !signalColors.isEmpty();
+	}
+
+	boolean sharesSignalColorWith(Rail other) {
+		for (long color : signalColors) if (other.signalColors.contains(color)) return true;
+		return false;
+	}
+
+	boolean hasPathColorGroup(ConflictResource resource) {
+		return pathColorGroups != null && pathColorGroups.containsValue(resource);
+	}
+
+	void addSimpleTrainProtection(Set<ConflictResource> resources) {
+		if (pathTrack != null) resources.add(pathTrack);
+		if (pathColorGroups != null) resources.addAll(pathColorGroups.values());
+	}
+
+	boolean isPathProtected() {
+		if (pathTrack != null && pathTrack.isHeld()) return true;
+		if (pathColorGroups != null) {
+			for (final ConflictResource group : pathColorGroups.values()) if (group.isHeld()) return true;
+		}
+		return false;
+	}
+
+	boolean hasSimpleReservation() {
+		return !preBlockedVehicleIds.isEmpty() || !preBlockedVehicleIdsOld.isEmpty() ||
+				!currentlyBlockedVehicleIds.isEmpty() || !currentlyBlockedVehicleIdsOld.isEmpty();
+	}
+
+	// Inspect the published resources without indexing any new tracks or color groups.
+	void forEachPathResource(BiConsumer<ConflictResource, @Nullable Long> consumer) {
+		if (pathTrack != null) consumer.accept(pathTrack, null);
+		if (pathColorGroups != null) pathColorGroups.long2ObjectEntrySet().forEach(entry -> consumer.accept(entry.getValue(), entry.getLongKey()));
+	}
+
+	interface ReservationConsumer {
+		void accept(boolean previousFrame, BlockReservation state, long color, long vehicleId);
+	}
+
+	// Same order as hasSimpleReservation, including the old frame during admission.
+	void forEachReservation(ReservationConsumer consumer) {
+		preBlockedVehicleIds.long2LongEntrySet().forEach(entry -> consumer.accept(false, BlockReservation.PRE_RESERVE, entry.getLongKey(), entry.getLongValue()));
+		preBlockedVehicleIdsOld.long2LongEntrySet().forEach(entry -> consumer.accept(true, BlockReservation.PRE_RESERVE, entry.getLongKey(), entry.getLongValue()));
+		currentlyBlockedVehicleIds.long2LongEntrySet().forEach(entry -> consumer.accept(false, BlockReservation.CURRENTLY_RESERVE, entry.getLongKey(), entry.getLongValue()));
+		currentlyBlockedVehicleIdsOld.long2LongEntrySet().forEach(entry -> consumer.accept(true, BlockReservation.CURRENTLY_RESERVE, entry.getLongKey(), entry.getLongValue()));
+	}
+
+	void forEachManualRequest(BiConsumer<Long, Long> consumer) {
+		if (manualBlockCooldown > 0) for (long color : manualBlockColors) consumer.accept(color, manualBlockCooldown);
+	}
+
 	boolean isBlocked(long vehicleId, BlockReservation blockReservation) {
+		if (isPathProtected()) return true;
 		if (signalColors.isEmpty() || isNotBlocked(preBlockedVehicleIds, vehicleId) && isNotBlocked(currentlyBlockedVehicleIds, vehicleId) && isNotBlocked(preBlockedVehicleIdsOld, vehicleId) && isNotBlocked(currentlyBlockedVehicleIdsOld, vehicleId)) {
 			if (blockReservation != BlockReservation.DO_NOT_RESERVE) {
 				signalColors.forEach(color -> reserveRail(vehicleId, color, new ObjectOpenHashSet<>(), this, blockReservation == BlockReservation.CURRENTLY_RESERVE));
@@ -522,8 +685,7 @@ public final class Rail extends RailSchema {
 		rails.forEach(rail -> {
 			final Rail updatedRail = getUpdatedRailTiltAngles(rail, hexId, position, angle, tiltAngleDegrees);
 			if (updatedRail != null) {
-				data.rails.remove(rail);
-				data.rails.add(updatedRail);
+				updatedRail.replace(data);
 				railsToUpdate.add(updatedRail);
 			}
 		});

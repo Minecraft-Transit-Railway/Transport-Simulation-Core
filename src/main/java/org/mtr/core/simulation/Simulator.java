@@ -1,6 +1,6 @@
 package org.mtr.core.simulation;
 
-import it.unimi.dsi.fastutil.ints.IntIntImmutablePair;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.*;
 import lombok.Getter;
@@ -8,17 +8,16 @@ import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
 import org.mtr.core.data.*;
 import org.mtr.core.directions.DirectionsFinder;
-import org.mtr.core.serializer.SerializedDataBase;
-import org.mtr.core.serializer.SerializedDataBaseWithId;
 import org.mtr.core.servlet.MessageQueue;
 import org.mtr.core.servlet.OperationProcessor;
 import org.mtr.core.servlet.QueueObject;
 import org.mtr.core.tool.Utilities;
-import org.mtr.legacy.data.LegacyRailLoader;
 
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Per-dimension simulation engine — one {@link Simulator} per Minecraft world / dimension.
@@ -29,15 +28,69 @@ import java.util.function.Consumer;
  * cross-thread work (HTTP servlets, embedding mod callbacks) must be marshalled through
  * {@link #run(Runnable)} so it executes on the simulator's own thread.</p>
  *
- * <p>Persistence is delegated to {@link FileLoader} — one per top-level entity type. Saves are
- * incremental (only changed buckets are rewritten) unless {@code useReducedHash} is {@code false}
- * during the final shutdown save.</p>
+ * <p>Automatic saves inspect only configuration. Shutdown also saves plans and runtime data.
  */
 @Log4j2
 public class Simulator extends Data implements Utilities {
 
+	public final TrainSignaling trainSignaling = new TrainSignaling(this);
+	public final RailNodeConfiguration railNodes = new RailNodeConfiguration();
+	public final ObjectArraySet<Siding> sidings = new ObjectArraySet<>();
+	public final ObjectArraySet<Depot> depots = new ObjectArraySet<>();
+	public final ObjectArraySet<Home> homes = new ObjectArraySet<>();
+	public final ObjectArraySet<Landmark> landmarks = new ObjectArraySet<>();
+
+	public final Long2ObjectOpenHashMap<Siding> sidingIdMap = new Long2ObjectOpenHashMap<>();
+	public final Long2ObjectOpenHashMap<Depot> depotIdMap = new Long2ObjectOpenHashMap<>();
+	public final Long2ObjectOpenHashMap<Home> homeIdMap = new Long2ObjectOpenHashMap<>();
+	public final Long2ObjectOpenHashMap<Landmark> landmarkIdMap = new Long2ObjectOpenHashMap<>();
+
+	public boolean hasOtherTrainOnRail(Position first, Position second, double length, long vehicleId) {
+		return anyTrainPositionMatches(first, second, positions -> positions.getClosestOverlap(0, length, false, vehicleId) >= 0);
+	}
+
+	public boolean anyTrainPositionMatches(Position first, Position second, Predicate<VehiclePosition> matches) {
+		final boolean reversed = first.compareTo(second) > 0;
+		for (final var frame : vehiclePositions.get(TransportMode.TRAIN.ordinal())) {
+			final VehiclePosition positions = Data.tryGet(frame, reversed ? second : first, reversed ? first : second);
+			if (positions != null && matches.test(positions)) return true;
+		}
+		return false;
+	}
+
+	@Override
+	protected void syncLocalData() {
+		sidings.removeIf(SavedRailBase::isInvalidSavedRail);
+		// Direct deletion, invalid rails and failed siding ticks all converge here.
+		final Siding[] previousSidings = sidingIdMap.values().toArray(Siding[]::new);
+		mapIds(sidingIdMap, sidings);
+		final Depot[] previousDepots = depotIdMap.values().toArray(Depot[]::new);
+		mapIds(depotIdMap, depots);
+		for (final Depot depot : previousDepots) {
+			if (depotIdMap.get(depot.getId()) != depot) depot.cancelGeneration();
+		}
+		mapIds(homeIdMap, homes);
+		mapIds(landmarkIdMap, landmarks);
+		depots.forEach(depot -> depot.savedRails.clear());
+		sidings.forEach(siding -> {
+			final Depot depot = bindSiding(siding, depots);
+			if (depot != null) {
+				depot.savedRails.add(siding);
+			}
+		});
+		depots.forEach(depot -> {
+			depot.writeRouteCache(routeIdMap);
+			depot.writePathCache();
+		});
+
+		for (final Siding siding : previousSidings) {
+			if (sidingIdMap.get(siding.getId()) != siding) siding.clearVehicles();
+		}
+		depots.forEach(Depot::onSidingsRebound);
+	}
+
 	private long lastMillis;
-	private boolean autoSave = false;
+	private final AtomicBoolean saveRequested = new AtomicBoolean();
 	private long gameMillis;
 	/**
 	 * Real-time milliseconds per in-game day or {@code 0} if unknown / paused; default = 20 in-game minutes ≈ Minecraft's vanilla rate.
@@ -69,22 +122,12 @@ public class Simulator extends Data implements Utilities {
 	 */
 	public final DirectionsFinder directionsFinder = new DirectionsFinder(this);
 
-	private final FileLoader<Station> fileLoaderStations;
-	private final FileLoader<Platform> fileLoaderPlatforms;
-	private final FileLoader<Siding> fileLoaderSidings;
-	private final FileLoader<Route> fileLoaderRoutes;
-	private final FileLoader<Depot> fileLoaderDepots;
-	private final FileLoader<Lift> fileLoaderLifts;
-	private final FileLoader<Rail> fileLoaderRails;
-	private final FileLoader<Home> fileLoaderHomes;
-	private final FileLoader<Landmark> fileLoaderLandmarks;
-	private final FileLoader<Settings> fileLoaderSettings;
-	private final Consumer<Settings> writeSettings;
+	private final DimensionStorage storage;
 	private final MessageQueue<Runnable> queuedRuns = new MessageQueue<>();
 	private final ObjectImmutableList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> vehiclePositions;
 	private final Object2LongOpenHashMap<UUID> ridingVehicleIds = new Object2LongOpenHashMap<>();
-	private final MessageQueue<QueueObject> messageQueueC2S = new MessageQueue<>();
-	private final MessageQueue<QueueObject> messageQueueS2C = new MessageQueue<>();
+	private final MessageQueue<QueueObject<?>> messageQueueC2S = new MessageQueue<>();
+	private final MessageQueue<QueueObject<?>> messageQueueS2C = new MessageQueue<>();
 	private final LongOpenHashSet jammedRouteIds = new LongOpenHashSet();
 	private final LongOpenHashSet previouslyJammedRouteIds = new LongOpenHashSet();
 
@@ -112,40 +155,38 @@ public class Simulator extends Data implements Utilities {
 	 * @param threadedFileLoading if {@code true}, fan file reads out across a thread pool
 	 */
 	public Simulator(String dimension, String[] dimensions, Path rootPath, boolean threadedFileLoading) {
+		this(dimension, dimensions, rootPath, threadedFileLoading, new StorageRegistry());
+	}
+
+	public Simulator(String dimension, String[] dimensions, Path rootPath, boolean threadedFileLoading, StorageRegistry registry) {
+		this(SaveDataMigration.prepareDimension(registry, rootPath, dimension), dimension, dimensions, threadedFileLoading, registry);
+	}
+
+	/** Complete preflight and migration for the whole world before creating the first simulator. */
+	public static ObjectImmutableList<Simulator> loadAll(Path rootPath, String[] dimensions, boolean threadedFileLoading) {
+		return loadAll(rootPath, dimensions, threadedFileLoading, new StorageRegistry());
+	}
+
+	public static ObjectImmutableList<Simulator> loadAll(Path rootPath, String[] dimensions, boolean threadedFileLoading, StorageRegistry registry) {
+		SaveDataMigration.prepare(registry, rootPath, dimensions);
+		final ObjectArrayList<Simulator> simulators = new ObjectArrayList<>();
+		for (final String dimension : dimensions) {
+			simulators.add(new Simulator(rootPath.resolve(dimension), dimension, dimensions, threadedFileLoading, registry));
+		}
+		return new ObjectImmutableList<>(simulators);
+	}
+
+	private Simulator(Path savePath, String dimension, String[] dimensions, boolean threadedFileLoading, StorageRegistry registry) {
 		this.dimension = dimension;
 		this.dimensions = dimensions;
-
-		// Load data
-		final Path savePath = rootPath.resolve(dimension);
-		final ObjectLongImmutablePair<FileLoaderHolder> fileLoaderHolderAndDuration = Utilities.measureDuration(() -> {
-			LegacyRailLoader.load(savePath, rails, threadedFileLoading);
-			return new FileLoaderHolder(
-				new FileLoader<>(stations, messagePackHelper -> new Station(messagePackHelper, this), savePath, "stations", threadedFileLoading),
-				new FileLoader<>(platforms, messagePackHelper -> new Platform(messagePackHelper, this), savePath, "platforms", threadedFileLoading),
-				new FileLoader<>(sidings, messagePackHelper -> new Siding(messagePackHelper, this), savePath, "sidings", threadedFileLoading),
-				new FileLoader<>(routes, messagePackHelper -> new Route(messagePackHelper, this), savePath, "routes", threadedFileLoading),
-				new FileLoader<>(depots, messagePackHelper -> new Depot(messagePackHelper, this), savePath, "depots", threadedFileLoading),
-				new FileLoader<>(lifts, messagePackHelper -> new Lift(messagePackHelper, this), savePath, "lifts", threadedFileLoading),
-				new FileLoader<>(rails, Rail::new, savePath, "rails", threadedFileLoading),
-				new FileLoader<>(homes, messagePackHelper -> new Home(messagePackHelper, this), savePath, "homes", threadedFileLoading),
-				new FileLoader<>(landmarks, messagePackHelper -> new Landmark(messagePackHelper, this), savePath, "landmarks", threadedFileLoading)
-			);
-		});
-		fileLoaderStations = fileLoaderHolderAndDuration.left().fileLoaderStations;
-		fileLoaderPlatforms = fileLoaderHolderAndDuration.left().fileLoaderPlatforms;
-		fileLoaderSidings = fileLoaderHolderAndDuration.left().fileLoaderSidings;
-		fileLoaderRoutes = fileLoaderHolderAndDuration.left().fileLoaderRoutes;
-		fileLoaderDepots = fileLoaderHolderAndDuration.left().fileLoaderDepots;
-		fileLoaderLifts = fileLoaderHolderAndDuration.left().fileLoaderLifts;
-		fileLoaderRails = fileLoaderHolderAndDuration.left().fileLoaderRails;
-		fileLoaderHomes = fileLoaderHolderAndDuration.left().fileLoaderHomes;
-		fileLoaderLandmarks = fileLoaderHolderAndDuration.left().fileLoaderLandmarks;
-		log.info("Data loading complete for {} in {} second(s)", dimension, (float) fileLoaderHolderAndDuration.rightLong() / MILLIS_PER_SECOND);
+		setCurrentMillis(System.currentTimeMillis());
+		storage = new DimensionStorage(savePath, this, registry, threadedFileLoading);
 
 		// Initialize cache
 		sync();
+		storage.discardInvalidFleets(this);
 		depots.forEach(Depot::init);
-		rails.forEach(Rail::checkMigrationStatus);
+		TrainSimulationState.restore(this);
 
 		final ObjectArrayList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> tempVehiclePositions = new ObjectArrayList<>();
 		for (int i = 0; i < TransportMode.values().length; i++) {
@@ -156,18 +197,19 @@ public class Simulator extends Data implements Utilities {
 		}
 		vehiclePositions = new ObjectImmutableList<>(tempVehiclePositions);
 		sidings.forEach(siding -> siding.initVehiclePositions(vehiclePositions.get(siding.getTransportModeOrdinal()).get(1)));
-		homes.forEach(home -> home.iteratePassengers(passenger -> passenger.writeVehicleCache(this)));
+		homes.forEach(Home::writeVehicleCache);
+	}
 
-		// Load settings
-		final ObjectArraySet<Settings> settings = new ObjectArraySet<>();
-		fileLoaderSettings = new FileLoader<>(settings, Settings::new, savePath, "settings", threadedFileLoading);
-		writeSettings = newSettings -> {
-			settings.clear();
-			settings.add(newSettings);
-		};
+	Settings captureClock() {
+		return new Settings(getCurrentMillis(), gameMillis, gameMillisPerDay, isTimeMoving, lastSetGameMillisMidnight);
+	}
 
-		// Set the last simulated millis
-		setCurrentMillis(Utilities.getElement(new ObjectArrayList<>(settings), 0, new Settings(0)).getLastSimulationMillis());
+	void restoreClock(Settings clock) {
+		setCurrentMillis(clock.getLastSimulationMillis());
+		gameMillis = clock.getGameMillis();
+		gameMillisPerDay = clock.getGameMillisPerDay();
+		isTimeMoving = clock.isTimeMoving();
+		lastSetGameMillisMidnight = clock.getLastSetGameMillisMidnight(getCurrentMillis());
 	}
 
 	/**
@@ -181,7 +223,7 @@ public class Simulator extends Data implements Utilities {
 			if (totalDifference > MILLIS_PER_HOUR) {
 				// Replaying an hour synchronously can permanently trap an overloaded simulation worker.
 				setCurrentMillis(System.currentTimeMillis() - (long) MAX_CATCH_UP_TICKS * MILLIS_PER_SECOND);
-				sidings.forEach(Siding::clearVehicles);
+				sidings.forEach(Siding::clearActiveVehicles);
 			}
 			final ObjectLongImmutablePair<Integer> ticksAndDuration = Utilities.measureDuration(this::tickUntilCaughtUp);
 			log.info(
@@ -197,17 +239,17 @@ public class Simulator extends Data implements Utilities {
 	}
 
 	/**
-	 * Schedule a full save on the next tick. Returns immediately.
+	 * Schedule an automatic configuration save on the next tick. Returns immediately.
 	 */
 	public void save() {
-		autoSave = true;
+		saveRequested.set(true);
 	}
 
 	/**
-	 * Stop ticking and perform a final, non-incremental save.
+	 * Include deferred changes in the final save.
 	 */
 	public void stop() {
-		save(false);
+		storage.save(false);
 	}
 
 	/**
@@ -224,50 +266,14 @@ public class Simulator extends Data implements Utilities {
 		}
 	}
 
-	/**
-	 * Fast-forward the listed depots through one full in-game day in one-second slices, leaving
-	 * the simulator's clock unchanged. Used by the dashboard "instant deploy" button so depot
-	 * vehicles are immediately spawned on every siding.
-	 *
-	 * <p>Jam state is rotated once per synthetic second and restored afterwards. This mirrors a
-	 * normal tick's one-tick hand-off, while preventing congestion encountered during the replay
-	 * from suppressing deployment for the whole day or leaking into the live simulation.</p>
-	 */
+	/** Retained for existing callers. Instant Deploy is disabled for all depots. */
 	public void instantDeployDepots(ObjectArrayList<Depot> depotsToInstantDeploy) {
-		final long oldLastMillis = lastMillis;
-		final long oldCurrentMillis = getCurrentMillis();
-		final LongOpenHashSet oldJammedRouteIds = new LongOpenHashSet(jammedRouteIds);
-		final LongOpenHashSet oldPreviouslyJammedRouteIds = new LongOpenHashSet(previouslyJammedRouteIds);
-
-		try {
-			for (int i = 0; i < MILLIS_PER_DAY; i += MILLIS_PER_SECOND) {
-				lastMillis = getCurrentMillis();
-				setCurrentMillis(lastMillis + MILLIS_PER_SECOND);
-				previouslyJammedRouteIds.clear();
-				previouslyJammedRouteIds.addAll(jammedRouteIds);
-				jammedRouteIds.clear();
-				depotsToInstantDeploy.forEach(depot -> depot.savedRails.forEach(siding -> siding.simulateVehicles(MILLIS_PER_SECOND, null)));
-			}
-		} finally {
-			lastMillis = oldLastMillis;
-			setCurrentMillis(oldCurrentMillis);
-			jammedRouteIds.clear();
-			jammedRouteIds.addAll(oldJammedRouteIds);
-			previouslyJammedRouteIds.clear();
-			previouslyJammedRouteIds.addAll(oldPreviouslyJammedRouteIds);
-		}
+		// The former replay bypassed occupancy and interlocking, even on simple signals.
 	}
 
-	/**
-	 * Convenience overload of {@link #instantDeployDepots(ObjectArrayList)} that selects depots by
-	 * a name {@code filter} via {@link NameColorDataBase#getDataByName}.
-	 *
-	 * @param simulator simulator whose depots are scanned (typically {@code this} — kept as a
-	 *                  parameter so the method matches the embedding mod's existing signature)
-	 * @param filter    case-insensitive name filter
-	 */
+	/** Name-based counterpart of {@link #instantDeployDepots(ObjectArrayList)}. */
 	public void instantDeployDepotsByName(Simulator simulator, String filter) {
-		instantDeployDepots(NameColorDataBase.getDataByName(simulator.depots, filter));
+		// Ignore the command without scanning the network.
 	}
 
 	/**
@@ -364,7 +370,7 @@ public class Simulator extends Data implements Utilities {
 	/**
 	 * Enqueue a client-to-server message; processed during the next tick.
 	 */
-	public void sendMessageC2S(QueueObject queueObject) {
+	public void sendMessageC2S(QueueObject<?> queueObject) {
 		messageQueueC2S.put(queueObject);
 	}
 
@@ -373,14 +379,14 @@ public class Simulator extends Data implements Utilities {
 	 * invoked on the simulator thread when the matching response payload of type
 	 * {@code responseDataClass} arrives back from the client.
 	 */
-	public <T extends SerializedDataBase> void sendMessageS2C(String key, SerializedDataBase data, @Nullable Consumer<T> consumer, @Nullable Class<T> responseDataClass) {
-		messageQueueS2C.put(new QueueObject(key, data, consumer == null ? null : responseData -> run(() -> consumer.accept(responseData)), responseDataClass));
+	public <T> void sendMessageS2C(String key, Object data, @Nullable Consumer<T> consumer, @Nullable Class<T> responseDataClass) {
+		messageQueueS2C.put(new QueueObject<>(key, data, consumer == null ? null : responseData -> run(() -> consumer.accept(responseData)), responseDataClass));
 	}
 
 	/**
 	 * Drain all pending S2C messages and feed each into {@code callback}.
 	 */
-	public void processMessagesS2C(Consumer<QueueObject> callback) {
+	public void processMessagesS2C(Consumer<QueueObject<?>> callback) {
 		messageQueueS2C.process(callback);
 	}
 
@@ -478,110 +484,79 @@ public class Simulator extends Data implements Utilities {
 	 * @param millisElapsed the number of milliseconds since the last tick
 	 */
 	private void tick(long millisElapsed) {
-		lastMillis = getCurrentMillis();
-		setCurrentMillis(lastMillis + millisElapsed);
-		currentPassengerDirectionsRequests = 0;
-
 		try {
-			vehiclePositions.forEach(vehiclePositionsForTransportMode -> {
-				if (!vehiclePositionsForTransportMode.isEmpty()) {
-					vehiclePositionsForTransportMode.removeFirst();
-				}
-				vehiclePositionsForTransportMode.add(new Object2ObjectAVLTreeMap<>());
-			});
-
-			final Client[] clientsSnapshot = clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]);
-			rails.forEach(rail -> rail.tick1(clientsSnapshot));
-			rails.forEach(rail -> rail.tick2(millisElapsed));
-			depots.forEach(Depot::tick);
-
-			// Try setting a siding's default path data
-			// If a siding doesn't have a rail associated with it, it should be removed from the data set
-			if (sidings.removeIf(Siding::tick)) {
-				sync();
-			}
-
-			// Preserve the previous tick's result while sidings are simulated. Without this one-tick
-			// hand-off, a depot that happens to be iterated before the stalled train cannot observe the
-			// congestion and may dispatch another vehicle into the same route.
-			previouslyJammedRouteIds.clear();
-			previouslyJammedRouteIds.addAll(jammedRouteIds);
-			jammedRouteIds.clear();
-			sidings.forEach(siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
-			clients.forEach(client -> client.sendUpdates(this));
-
-			if (autoSave) {
-				save(true);
-				autoSave = false;
-			}
-
-			lifts.forEach(lift -> lift.tick(millisElapsed));
-			landmarks.forEach(Landmark::tick);
-			homes.forEach(Home::tick);
-
-			// Process queued runs
-			queuedRuns.process(Runnable::run);
-
-			// Directions
-			directionsFinder.tick();
-
-			// Process messages
-			messageQueueC2S.process(queueObject -> queueObject.runCallback(OperationProcessor.process(queueObject.key, queueObject.data, this)));
+			step(millisElapsed);
 		} catch (Throwable e) {
 			log.fatal("", e);
 		}
 	}
 
-	private void save(boolean useReducedHash) {
-		// Save all data
-		final ObjectLongImmutablePair<Boolean> changedAndDuration = Utilities.measureDuration(() -> {
-			final boolean changed1 = save(fileLoaderStations, useReducedHash);
-			final boolean changed2 = save(fileLoaderPlatforms, useReducedHash);
-			final boolean changed3 = save(fileLoaderSidings, useReducedHash);
-			final boolean changed4 = save(fileLoaderRoutes, useReducedHash);
-			final boolean changed5 = save(fileLoaderDepots, useReducedHash);
-			final boolean changed6 = save(fileLoaderLifts, useReducedHash);
-			final boolean changed7 = save(fileLoaderRails, useReducedHash);
-			final boolean changed8 = save(fileLoaderHomes, useReducedHash);
-			final boolean changed9 = save(fileLoaderLandmarks, useReducedHash);
-			return changed1 || changed2 || changed3 || changed4 || changed5 || changed6 || changed7 || changed8 || changed9;
-		});
-		if (changedAndDuration.left() || !useReducedHash) {
-			log.info("Save complete for {} in {} second(s)", dimension, (float) changedAndDuration.rightLong() / MILLIS_PER_SECOND);
-		}
-
-		// Save settings
-		writeSettings.accept(new Settings(getCurrentMillis()));
-		if (useReducedHash) {
-			fileLoaderSettings.save(false);
-		} else {
-			save(fileLoaderSettings, false);
-		}
+	ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> trainPositionFrames() {
+		return vehiclePositions.get(TransportMode.TRAIN.ordinal());
 	}
 
-	private <T extends SerializedDataBaseWithId> boolean save(FileLoader<T> fileLoader, boolean useReducedHash) {
-		final IntIntImmutablePair saveCounts = fileLoader.save(useReducedHash);
-		final int changedCount = saveCounts.leftInt();
-		if (changedCount > 0) {
-			log.info("- Changed {}: {}", fileLoader.key, changedCount);
-		}
-		final int deletedCount = saveCounts.rightInt();
-		if (deletedCount > 0) {
-			log.info("- Deleted {}: {}", fileLoader.key, deletedCount);
-		}
-		return changedCount > 0 || deletedCount > 0;
+	void advanceClock(long millisElapsed) {
+		lastMillis = getCurrentMillis();
+		setCurrentMillis(lastMillis + millisElapsed);
 	}
 
-	private record FileLoaderHolder(
-		FileLoader<Station> fileLoaderStations,
-		FileLoader<Platform> fileLoaderPlatforms,
-		FileLoader<Siding> fileLoaderSidings,
-		FileLoader<Route> fileLoaderRoutes,
-		FileLoader<Depot> fileLoaderDepots,
-		FileLoader<Lift> fileLoaderLifts,
-		FileLoader<Rail> fileLoaderRails,
-		FileLoader<Home> fileLoaderHomes,
-		FileLoader<Landmark> fileLoaderLandmarks
-	) {
+	static void rotateVehiclePositions(ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> frames) {
+		if (!frames.isEmpty()) frames.removeFirst();
+		frames.add(new Object2ObjectAVLTreeMap<>());
+	}
+
+	// Finish rotating every rail before any manual block propagates to its neighbours.
+	static void tickRailSignals(Iterable<Rail> rails, Client[] clients, long millisElapsed) {
+		rails.forEach(rail -> rail.tick1(clients));
+		rails.forEach(rail -> rail.tick2(millisElapsed));
+	}
+
+	void rotateRouteCongestion() {
+		// Preserve the previous tick's result while sidings are simulated. Without this one-tick
+		// hand-off, a depot that happens to be iterated before the stalled train cannot observe the
+		// congestion and may dispatch another vehicle into the same route.
+		previouslyJammedRouteIds.clear();
+		previouslyJammedRouteIds.addAll(jammedRouteIds);
+		jammedRouteIds.clear();
+	}
+
+	void simulateSidingVehicles(long millisElapsed, Iterable<Siding> sidings) {
+		rotateRouteCongestion();
+		trainSignaling.forEachSidingInSimulationOrder(sidings, siding -> siding.simulateVehicles(millisElapsed, vehiclePositions.get(siding.getTransportModeOrdinal())));
+	}
+
+	// Advance exactly once. The caller decides how a failed step should be reported.
+	void step(long millisElapsed) {
+		advanceClock(millisElapsed);
+		currentPassengerDirectionsRequests = 0;
+		vehiclePositions.forEach(Simulator::rotateVehiclePositions);
+		tickRailSignals(rails, clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]), millisElapsed);
+		depots.forEach(Depot::tick);
+
+		// Try setting a siding's default path data
+		// If a siding doesn't have a rail associated with it, it should be removed from the data set
+		if (sidings.removeIf(Siding::tick)) {
+			sync();
+		}
+
+		simulateSidingVehicles(millisElapsed, sidings);
+		clients.forEach(client -> client.sendUpdates(this));
+
+		if (saveRequested.getAndSet(false)) {
+			storage.save(true);
+		}
+
+		lifts.forEach(lift -> lift.tick(millisElapsed));
+		landmarks.forEach(Landmark::tick);
+		homes.forEach(Home::tick);
+
+		// Process queued runs
+		queuedRuns.process(Runnable::run);
+
+		// Directions
+		directionsFinder.tick();
+
+		// Process messages
+		messageQueueC2S.process(queueObject -> queueObject.runCallback(OperationProcessor.process(queueObject.key, queueObject.data, this)));
 	}
 }

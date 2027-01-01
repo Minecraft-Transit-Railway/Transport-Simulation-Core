@@ -1,0 +1,16 @@
+package org.mtr.core.oba;
+
+import org.mtr.core.generator.javadsl.Final;
+import org.mtr.core.generator.javadsl.Generate;
+import org.mtr.core.generator.javadsl.GenerateJsonCodec;
+import org.mtr.core.generator.javadsl.JavaExtends;
+
+@Generate
+@GenerateJsonCodec(GenerateJsonCodec.Direction.DUMP)
+@JavaExtends(ReferencesBase.class)
+public class ListElementSpec extends ReferencesBaseSpec {
+
+	boolean limitedExceeded;
+
+	@Final boolean outOfRange;
+}

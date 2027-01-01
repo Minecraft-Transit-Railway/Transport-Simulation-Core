@@ -1,8 +1,9 @@
 package org.mtr.core.data;
 
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.LiftInstructionSchema;
-import org.mtr.core.serializer.ReaderBase;
 
+import java.io.IOException;
 import java.util.Objects;
 
 /**
@@ -31,11 +32,14 @@ public class LiftInstruction extends LiftInstructionSchema {
 	 * Deserialisation constructor used when restoring a lift's instruction queue from disk
 	 * or from an incoming wire update.
 	 *
-	 * @param readerBase serialiser-agnostic reader over the persisted instruction payload
+	 * @param fields decoded fields
 	 */
-	public LiftInstruction(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public LiftInstruction(Fields fields) {
+		super(fields);
+	}
+
+	public LiftInstruction(MessageUnpacker in) throws IOException {
+		super(in);
 	}
 
 	/**

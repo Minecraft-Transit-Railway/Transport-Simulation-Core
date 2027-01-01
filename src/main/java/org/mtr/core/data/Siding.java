@@ -5,18 +5,18 @@ import it.unimi.dsi.fastutil.longs.*;
 import it.unimi.dsi.fastutil.objects.*;
 import lombok.extern.log4j.Log4j2;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessagePacker;
 import org.mtr.core.directions.DirectionsFinder;
 import org.mtr.core.generated.data.SidingSchema;
+import org.mtr.core.generated.data.VehicleSchema;
 import org.mtr.core.oba.*;
 import org.mtr.core.operation.ArrivalResponse;
 import org.mtr.core.path.SidingPathFinder;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.core.serializer.WriterBase;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.ConditionalList;
 import org.mtr.core.tool.Utilities;
-import org.mtr.legacy.data.DataFixer;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.Random;
 import java.util.function.BiConsumer;
@@ -36,18 +36,24 @@ public final class Siding extends SidingSchema implements Utilities {
 
 	@Nullable
 	private PathData defaultPathData;
+	private @Nullable SidingSignalingPlan signalingPlan;
+	private @Nullable PathSignalSnapshot pendingPathSignals;
 	private double timeOffsetForRepeating;
 
-	private final ObjectArrayList<SidingPathFinder<Depot, Siding, Station, Platform>> sidingPathFinderSidingToMainRoute = new ObjectArrayList<>();
-	private final ObjectArrayList<SidingPathFinder<Station, Platform, Depot, Siding>> sidingPathFinderMainRouteToSiding = new ObjectArrayList<>();
+	private final ObjectArrayList<SidingPathFinder<Siding, Platform>> sidingPathFinderSidingToMainRoute = new ObjectArrayList<>();
+	private final ObjectArrayList<SidingPathFinder<Platform, Siding>> sidingPathFinderMainRouteToSiding = new ObjectArrayList<>();
 	private final ObjectArrayList<PathData> pathMainRoute = new ObjectArrayList<>();
-	private final ObjectArrayList<PathData> pathSidingToMainRoute = new ObjectArrayList<>();
-	private final ObjectArrayList<PathData> pathMainRouteToSiding = new ObjectArrayList<>();
 	/**
 	 * Vehicles on this siding; also doubles as an ID map
 	 */
 	private final Long2ObjectOpenHashMap<Vehicle> vehicleIdMap = new Long2ObjectOpenHashMap<>();
-	private final ObjectImmutableList<ReaderBase> vehicleReaders;
+	// A non-null list (even an empty one) is authoritative until init completes.
+	private @Nullable ObjectArrayList<VehicleSchema.Fields> pendingVehicles;
+	TrainSimulationState.@Nullable Pending pendingRecovery;
+	int timetablePosition = -1;
+	int timetableSize;
+	private boolean initialized;
+
 	/**
 	 * Trips this siding will serve
 	 */
@@ -61,6 +67,11 @@ public final class Siding extends SidingSchema implements Utilities {
 	 */
 	private final LongArrayList departures = new LongArrayList();
 	private final LongArrayList tempReturnTimes = new LongArrayList();
+
+	// A ready train may wait for access. The timetable request owns no route resources.
+	private static final long MAX_DISPATCH_DELAY_MILLIS = MILLIS_PER_MINUTE;
+	@Nullable WaitingDeparture waitingDeparture;
+
 	/**
 	 * Current path speed changes, used for calculating duration along path
 	 */
@@ -70,207 +81,197 @@ public final class Siding extends SidingSchema implements Utilities {
 	 */
 	private final Long2ObjectOpenHashMap<LongObjectImmutablePair<Vehicle>> vehicleTimesAlongRoute = new Long2ObjectOpenHashMap<>();
 
-	public static final double ACCELERATION_DEFAULT = 1D / 250000;
-	public static final double MAX_ACCELERATION = 1D / 50000;
-	public static final double MIN_ACCELERATION = 1D / 2500000;
 	private static final Random RANDOM = new Random();
-	private static final String KEY_PATH_SIDING_TO_MAIN_ROUTE = "pathSidingToMainRoute";
-	private static final String KEY_PATH_MAIN_ROUTE_TO_SIDING = "pathMainRouteToSiding";
-	private static final String KEY_VEHICLES = "vehicles";
 
 	public Siding(Position position1, Position position2, double railLength, TransportMode transportMode, Data data) {
 		super(getRailLength(railLength), position1, position2, transportMode, data);
-		vehicleReaders = ObjectImmutableList.of();
 	}
 
-	public Siding(ReaderBase readerBase, Data data) {
-		super(DataFixer.convertSiding(readerBase), data);
-		readerBase.iterateReaderArray(KEY_PATH_SIDING_TO_MAIN_ROUTE, pathSidingToMainRoute::clear, readerBaseChild -> pathSidingToMainRoute.add(new PathData(readerBaseChild)));
-		readerBase.iterateReaderArray(KEY_PATH_MAIN_ROUTE_TO_SIDING, pathMainRouteToSiding::clear, readerBaseChild -> pathMainRouteToSiding.add(new PathData(readerBaseChild)));
-		vehicleReaders = savePathDataReaderBase(readerBase, KEY_VEHICLES);
-		updateData(readerBase);
-		DataFixer.unpackSidingVehicleCars(readerBase, transportMode, railLength, vehicleCars);
-		DataFixer.unpackSidingMaxVehicles(readerBase, value -> maxVehicles = value);
+	public Siding(Fields fields, Data data) {
+		super(fields, data);
+		pendingVehicles = fields.vehicles;
 	}
 
 	@Override
-	public void updateData(ReaderBase readerBase) {
-		super.updateData(readerBase);
+	public boolean applyRequestFields(Request request) {
+		if (!super.applyRequestFields(request)) {
+			return false;
+		}
+		clearIdleVehicles();
+		return true;
+	}
+
+	@Override
+	@Nullable
+	public Depot getArea() {
+		return (Depot) super.getArea();
+	}
+
+	public void clearIdleVehicles() {
+		waitingDeparture = null;
 		final ObjectIterator<Long2ObjectMap.Entry<Vehicle>> iterator = vehicleIdMap.long2ObjectEntrySet().fastIterator();
 		while (iterator.hasNext()) {
 			final Long2ObjectMap.Entry<Vehicle> entry = iterator.next();
 			if (!entry.getValue().getIsOnRoute()) {
+				endSignalingRun(entry.getValue());
 				iterator.remove();
 			}
 		}
 	}
 
 	@Override
-	public void serializeFullData(WriterBase writerBase) {
-		super.serializeFullData(writerBase);
-		writerBase.writeDataset(pathSidingToMainRoute, KEY_PATH_SIDING_TO_MAIN_ROUTE);
-		writerBase.writeDataset(pathMainRouteToSiding, KEY_PATH_MAIN_ROUTE_TO_SIDING);
-		writerBase.writeDataset(vehicleIdMap.values(), KEY_VEHICLES);
+	protected void encodeVehicles(MessagePacker out) throws IOException {
+		if (pendingVehicles != null) {
+			out.packArrayHeader(pendingVehicles.size());
+			for (final VehicleSchema.Fields vehicle : pendingVehicles) {
+				vehicle.encodeAllSaved(out);
+			}
+		} else {
+			out.packArrayHeader(vehicleIdMap.size());
+			for (final Vehicle vehicle : vehicleIdMap.values()) {
+				vehicle.encodeAllSaved(out);
+			}
+		}
 	}
 
-	/**
-	 * Should only be called during initialisation and when a siding is created (by building a siding rail)
-	 */
+	/** A staged train fleet stays private until the dimension's interlocking has been checked. */
 	public void init() {
-		tick();
-		generatePathDistancesAndTimeSegments();
-		if (area != null && defaultPathData != null) {
-			vehicleReaders.forEach(readerBase -> {
-				final Vehicle vehicle = new Vehicle(VehicleExtraData.create(area.getId(), id, railLength, vehicleCars, pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, defaultPathData, area.getRepeatInfinitely(), acceleration, deceleration, getIsManual(), maxManualSpeed, manualToAutomaticTime), this, readerBase, data);
-				vehicleIdMap.put(vehicle.getId(), vehicle);
-			});
+		final Depot area = getArea();
+		if (initialized || area == null || tick() || defaultPathData == null || pendingPathSignals != null) {
+			return;
 		}
-		// Automatically clamp acceleration and deceleration values
+		// tick() can have completed path generation before it resolved the parking rail.
+		if (signalingPlan == null) {
+			if (pendingRecovery == null || pendingRecovery.legacy()) {
+				generatePathDistancesAndTimeSegments(currentPathSignals());
+			} else if (pendingRecovery.canCompile(this) && data instanceof Simulator simulator &&
+					pathSidingToMainRoute.stream().allMatch(section -> section.matchesPublishedTrainRail(simulator)) &&
+					pathMainRouteToSiding.stream().allMatch(section -> section.matchesPublishedTrainRail(simulator)) &&
+					area.getPath().stream().allMatch(section -> section.matchesPublishedTrainRail(simulator))) {
+				generatePathDistancesAndTimeSegments(pendingRecovery.signals());
+			} else {
+				discardPublishedPath();
+			}
+		}
+		if (pendingRecovery == null && pendingVehicles != null && data instanceof Simulator) {
+			for (final Vehicle vehicle : takeSavedVehicles()) {
+				if (vehicle.getIsOnRoute() && signalingPlan != null && (!signalingPlan.canDispatch() || signalingPlan.publishedSignals().usePathBasedSignaling())) {
+					log.warn("Skipping vehicle {} without authority on siding {}", vehicle.getId(), id);
+					continue;
+				}
+				if (vehicleIdMap.put(vehicle.getId(), vehicle) != null) {
+					log.warn("Duplicate vehicle {} on siding {}, using last entry", vehicle.getId(), id);
+				}
+			}
+		}
 		setAcceleration(acceleration);
 		setDeceleration(deceleration);
+		initialized = true;
 	}
 
-	public double getRailLength() {
-		return railLength;
+	Simulator simulator() {
+		return (Simulator) data;
 	}
 
-	public ObjectArrayList<VehicleCar> getVehicleCars() {
-		return vehicleCars;
-	}
-
-	public boolean getIsManual() {
-		return maxVehicles < 0;
-	}
-
-	public boolean getIsUnlimited() {
-		return maxVehicles == 0;
-	}
-
-	public long getMaxVehicles() {
-		return getIsManual() ? 1 : maxVehicles;
-	}
-
-	public int getDelayedVehicleSpeedIncreasePercentage() {
-		return (int) delayedVehicleSpeedIncreasePercentage;
-	}
-
-	public int getDelayedVehicleReduceDwellTimePercentage() {
-		return (int) delayedVehicleReduceDwellTimePercentage;
-	}
-
-	public int getTransportModeOrdinal() {
-		return transportMode.ordinal();
-	}
-
-	public boolean getEarlyVehicleIncreaseDwellTime() {
-		return earlyVehicleIncreaseDwellTime;
-	}
-
-	public double getMaxManualSpeed() {
-		return maxManualSpeed;
-	}
-
-	public int getManualToAutomaticTime() {
-		return (int) manualToAutomaticTime;
-	}
-
-	public double getAcceleration() {
-		return acceleration;
-	}
-
-	public double getDeceleration() {
-		return deceleration;
-	}
-
-	public void setVehicleCars(ObjectArrayList<VehicleCar> newVehicleCars) {
-		vehicleCars.clear();
-		double tempVehicleLength = 0;
-		for (int i = 0; i < newVehicleCars.size(); i++) {
-			final VehicleCar vehicleCar = newVehicleCars.get(i);
-			if (tempVehicleLength + vehicleCar.getTotalLength(i == 0, true) > railLength) {
-				break;
-			}
-			vehicleCars.add(vehicleCar);
-			tempVehicleLength += vehicleCar.getTotalLength(i == 0, false);
-			if (vehicleCars.size() >= transportMode.maxLength) {
-				break;
-			}
+	ObjectArrayList<Vehicle> takeSavedVehicles() {
+		final var fields = pendingVehicles;
+		pendingVehicles = null;
+		final var vehicles = new ObjectArrayList<Vehicle>();
+		if (fields == null || fields.isEmpty()) return vehicles;
+		final Depot depot = getArea();
+		if (depot == null || defaultPathData == null || !(data instanceof Simulator simulator)) {
+			throw new IllegalStateException("Missing depot or parking rail");
 		}
+		for (final VehicleSchema.Fields vehicle : fields) {
+			vehicles.add(new Vehicle(vehicle, createExtraData(depot, defaultPathData), this, simulator));
+		}
+		return vehicles;
 	}
 
-	public void setIsManual(boolean isManual) {
-		maxVehicles = transportMode.continuousMovement ? 0 : (isManual ? -1 : 1);
+	void restoreVehicle(Vehicle vehicle) {
+		vehicleIdMap.put(vehicle.getId(), vehicle);
 	}
 
-	public void setUnlimitedVehicles(boolean unlimitedVehicles) {
-		maxVehicles = transportMode.continuousMovement ? 0 : (unlimitedVehicles ? 0 : 1);
+	void discardPublishedPath() {
+		signalingPlan = null;
+		cancelRouteGeneration();
+		pathMainRoute.clear();
+		departures.clear();
 	}
 
-	public void setMaxVehicles(int newMaxVehicles) {
-		maxVehicles = transportMode.continuousMovement ? 0 : Math.max(1, newMaxVehicles);
+	@Nullable
+	SidingSignalingPlan getSignalingPlan() {
+		return signalingPlan;
 	}
 
-	public void setDelayedVehicleSpeedIncreasePercentage(int delayedVehicleSpeedIncreasePercentage) {
-		this.delayedVehicleSpeedIncreasePercentage = Utilities.clampSafe(delayedVehicleSpeedIncreasePercentage, 0, 100);
-	}
-
-	public void setDelayedVehicleReduceDwellTimePercentage(int delayedVehicleReduceDwellTimePercentage) {
-		this.delayedVehicleReduceDwellTimePercentage = Utilities.clampSafe(delayedVehicleReduceDwellTimePercentage, 0, 100);
-	}
-
-	public void setEarlyVehicleIncreaseDwellTime(boolean earlyVehicleIncreaseDwellTime) {
-		this.earlyVehicleIncreaseDwellTime = earlyVehicleIncreaseDwellTime;
-	}
-
-	public void setMaxManualSpeed(double maxManualSpeed) {
-		this.maxManualSpeed = maxManualSpeed;
-	}
-
-	public void setManualToAutomaticTime(int manualToAutomaticTime) {
-		this.manualToAutomaticTime = manualToAutomaticTime;
-	}
-
-	public void setAcceleration(double newAcceleration) {
-		acceleration = transportMode.continuousMovement ? MAX_ACCELERATION : roundAcceleration(newAcceleration);
-	}
-
-	public void setDeceleration(double newDeceleration) {
-		deceleration = transportMode.continuousMovement ? MAX_ACCELERATION : roundAcceleration(newDeceleration);
+	private VehicleExtraData createExtraData(Depot area, PathData defaultPathData) {
+		if (signalingPlan != null) {
+			return VehicleExtraData.create(area.getId(), id, railLength, vehicleCars, signalingPlan.vehiclePath(), acceleration, deceleration, getIsManual(), maxManualSpeed, manualToAutomaticTime);
+		}
+		return VehicleExtraData.create(area.getId(), id, railLength, vehicleCars, pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, defaultPathData, area.getRepeatInfinitely(), acceleration, deceleration, getIsManual(), maxManualSpeed, manualToAutomaticTime);
 	}
 
 	public void clearVehicles() {
+		pendingVehicles = null;
+		clearActiveVehicles();
+	}
+
+	/** Time catch-up can discard deployed vehicles only after they were bound to a depot. */
+	private void endSignalingRun(Vehicle vehicle) {
+		if (data instanceof Simulator simulator) simulator.trainSignaling.endRun(vehicle);
+	}
+
+	public void clearActiveVehicles() {
+		waitingDeparture = null;
+		vehicleIdMap.values().forEach(this::endSignalingRun);
 		vehicleIdMap.clear();
 	}
 
+	private PathSignalSnapshot currentPathSignals() {
+		final Depot depot = getArea();
+		return data instanceof Simulator simulator && depot != null ? simulator.railNodes.signalSnapshot(depot.getUsePathBasedSignaling()) : PathSignalSnapshot.SIMPLE;
+	}
+
 	public void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, long cruisingAltitude) {
-		vehicleIdMap.clear();
+		generateRoute(firstPlatform, lastPlatform, stopIndex, currentPathSignals());
+	}
+
+	void cancelRouteGeneration() {
+		pendingPathSignals = null;
 		pathSidingToMainRoute.clear();
 		pathMainRouteToSiding.clear();
 		sidingPathFinderSidingToMainRoute.clear();
-		sidingPathFinderSidingToMainRoute.add(new SidingPathFinder<>(data, this, firstPlatform, -1));
 		sidingPathFinderMainRouteToSiding.clear();
+	}
+
+	void generateRoute(Platform firstPlatform, @Nullable Platform lastPlatform, int stopIndex, PathSignalSnapshot pathSignals) {
+		cancelRouteGeneration();
+		signalingPlan = null;
+		clearActiveVehicles();
+		departures.clear();
+		final Depot area = getArea();
+		if (area != null) area.startGeneratingPath(this);
+		pendingPathSignals = pathSignals;
+		sidingPathFinderSidingToMainRoute.add(new SidingPathFinder<>(data, this, firstPlatform, -1));
 		if (lastPlatform != null) {
 			sidingPathFinderMainRouteToSiding.add(new SidingPathFinder<>(data, lastPlatform, this, stopIndex));
 		}
 	}
 
 	public boolean tick() {
-		// Generate any pending paths
-		SidingPathFinder.findPathTick(pathSidingToMainRoute, sidingPathFinderSidingToMainRoute, area == null ? 0 : area.getCruisingAltitude(), () -> finishGeneratingPath(false), (startSavedRail, endSavedRail) -> {
-			log.info("Path not found from {} siding {} to main route", getDepotName(), name);
-			finishGeneratingPath(true);
-		});
-		SidingPathFinder.findPathTick(pathMainRouteToSiding, sidingPathFinderMainRouteToSiding, area == null ? 0 : area.getCruisingAltitude(), () -> {
-			if (area != null) {
-				if (SidingPathFinder.overlappingPaths(area.getPath(), pathMainRouteToSiding)) {
+		final Depot area = getArea();
+		if (pendingPathSignals != null) {
+			final long altitude = area == null ? 0 : area.getCruisingAltitude();
+			SidingPathFinder.findPathTick(pathSidingToMainRoute, sidingPathFinderSidingToMainRoute, altitude, () -> {}, failed -> {});
+			SidingPathFinder.findPathTick(pathMainRouteToSiding, sidingPathFinderMainRouteToSiding, altitude, () -> {
+				if (area != null && SidingPathFinder.overlappingPaths(area.getPath(), pathMainRouteToSiding)) {
 					pathMainRouteToSiding.removeFirst();
 				}
+			}, failed -> {});
+			if (sidingPathFinderSidingToMainRoute.isEmpty() && sidingPathFinderMainRouteToSiding.isEmpty()) {
+				finishGeneratingPath(area);
 			}
-			finishGeneratingPath(false);
-		}, (startSavedRail, endSavedRail) -> {
-			log.info("Path not found from main route to {} siding {}", getDepotName(), name);
-			finishGeneratingPath(true);
-		});
+		}
 
 		// Attempt to find a corresponding rail for this siding and return true if failed
 		if (defaultPathData == null) {
@@ -278,9 +279,8 @@ public final class Siding extends SidingSchema implements Utilities {
 			if (rail == null) {
 				// Ensure depot generation is unblocked before this invalid siding is removed
 				if (!sidingPathFinderSidingToMainRoute.isEmpty() || !sidingPathFinderMainRouteToSiding.isEmpty()) {
-					sidingPathFinderSidingToMainRoute.clear();
-					sidingPathFinderMainRouteToSiding.clear();
-					finishGeneratingPath(true);
+					cancelRouteGeneration();
+					if (area != null) area.finishGeneratingPath(this, "invalid_rail");
 				}
 			} else {
 				defaultPathData = new PathData(rail, id, 1, -1, 0, rail.railMath.getLength(), position1, rail.getStartAngle(position1), position2, rail.getStartAngle(position2));
@@ -299,10 +299,18 @@ public final class Siding extends SidingSchema implements Utilities {
 	 * Simulate this siding's vehicles for one tick and refresh runtime vehicle ID caches used by passenger boarding and arrivals payload enrichment.
 	 */
 	public void simulateVehicles(long millisElapsed, @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
+		final Depot area = getArea();
 		vehicleTimesAlongRoute.clear();
 
+		if (pendingVehicles != null) {
+			init();
+			if (pendingVehicles != null) {
+				return;
+			}
+		}
 		if (area == null) {
-			vehicleIdMap.clear();
+			signalingPlan = null;
+			clearActiveVehicles();
 			pathMainRoute.clear();
 			pathSidingToMainRoute.clear();
 			pathMainRouteToSiding.clear();
@@ -340,16 +348,7 @@ public final class Siding extends SidingSchema implements Utilities {
 				if (trainsAtDepot > 1) {
 					trainsToRemove.add(vehicle);
 				} else if (!pathSidingToMainRoute.isEmpty() && !getIsManual()) {
-					final int departureIndex = matchDeparture();
-					if (departureIndex >= 0 && departureIndex < departures.size()) {
-						if (!transportMode.continuousMovement && vehicleIdMap.values().stream().anyMatch(checkVehicle -> checkVehicle.getDepartureIndex() == departureIndex)) {
-							if (millisElapsed <= MILLIS_PER_HOUR) {
-								log.debug("Already deployed vehicle from {} for departure index {}", getDepotName(), departureIndex);
-							}
-						} else {
-							vehicle.tryStartUp(departureIndex, departures.getLong(departureIndex), vehiclePositions);
-						}
-					}
+					tryDispatch(vehicle, area, millisElapsed, vehiclePositions);
 				}
 
 				if (getIsManual()) {
@@ -358,13 +357,18 @@ public final class Siding extends SidingSchema implements Utilities {
 			}
 		}
 
+		if (vehiclePositions != null && (trainsAtDepot == 0 || getIsManual() || pathSidingToMainRoute.isEmpty())) waitingDeparture = null;
+
 		if (defaultPathData != null && !vehicleCars.isEmpty() && spawnTrain && (getIsUnlimited() || vehicleIdMap.size() < getMaxVehicles())) {
-			final Vehicle vehicle = new Vehicle(VehicleExtraData.create(area.getId(), id, railLength, vehicleCars, pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, defaultPathData, area.getRepeatInfinitely(), acceleration, deceleration, getIsManual(), maxManualSpeed, manualToAutomaticTime), this, transportMode, data);
+			final Vehicle vehicle = new Vehicle(createExtraData(area, defaultPathData), this, transportMode, (Simulator) data);
 			vehicleIdMap.put(vehicle.getId(), vehicle);
 		}
 
 		if (!trainsToRemove.isEmpty()) {
-			trainsToRemove.forEach(vehicle -> vehicleIdMap.remove(vehicle.getId()));
+			trainsToRemove.forEach(vehicle -> {
+				endSignalingRun(vehicle);
+				vehicleIdMap.remove(vehicle.getId());
+			});
 		}
 	}
 
@@ -377,7 +381,8 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	public boolean addDeparture(long departure) {
-		if (getIsManual()) {
+		final Depot area = getArea();
+		if (getIsManual() || transportMode == TransportMode.TRAIN && (signalingPlan == null || !signalingPlan.canDispatch())) {
 			return false;
 		} else if (getIsUnlimited()) {
 			departures.add(departure);
@@ -412,12 +417,11 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 	}
 
-	public String getDepotName() {
-		return area == null ? "" : area.getName();
-	}
-
 	public void iterateVehiclesAndRidingEntities(BiConsumer<VehicleExtraData, VehicleRidingEntity> consumer) {
-		vehicleIdMap.values().forEach(vehicle -> vehicle.vehicleExtraData.iterateRidingEntities(vehicleRidingEntity -> consumer.accept(vehicle.vehicleExtraData, vehicleRidingEntity)));
+		for (final Vehicle vehicle : vehicleIdMap.values()) {
+			final VehicleExtraData extraData = vehicle.getVehicleExtraData();
+			extraData.iterateRidingEntities(rider -> consumer.accept(extraData, rider));
+		}
 	}
 
 	/**
@@ -449,7 +453,7 @@ public final class Siding extends SidingSchema implements Utilities {
 		iterateArrivals(currentMillis, platform.getId(), 0, MILLIS_PER_DAY, (vehicle, trip, tripStopIndex, stopTime, scheduledArrivalTime, scheduledDepartureTime, predicted, deviation, departureIndex, departureOffset) -> {
 			if (scheduledArrivalTime + deviation < maxArrivalAndCount[0] || maxArrivalAndCount[1] < count) {
 				final ArrivalResponse arrivalResponse = new ArrivalResponse(stopTime.customDestination, scheduledArrivalTime + deviation, scheduledDepartureTime + deviation, deviation, predicted, departureIndex, stopTime.tripStopIndex, trip.route, platform);
-				arrivalResponse.setCarDetails(getVehicleCars(), vehicle == null ? null : vehicle.vehicleExtraData.passengers);
+				arrivalResponse.setCarDetails(getVehicleCars(), vehicle == null ? null : vehicle.passengers);
 				tempArrivalResponseList.add(arrivalResponse);
 				maxArrivalAndCount[0] = Math.max(maxArrivalAndCount[0], scheduledArrivalTime + deviation);
 				maxArrivalAndCount[1]++;
@@ -572,6 +576,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	long getRepeatInterval(long defaultAmount) {
+		final Depot area = getArea();
 		if (area == null) {
 			return defaultAmount;
 		} else if (transportMode.continuousMovement) {
@@ -606,6 +611,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	 * Gets the departures at the last platform of each route. Note that departures are different from arrivals; the dwell time at the last platform is included as well.
 	 */
 	private void getDeparturesAtEndOfRoute(long currentMillis, DepartureConsumer departureConsumer) {
+		final Depot area = getArea();
 		if (area != null) {
 			for (int i = 0; i < area.routes.size(); i++) {
 				final Route route = area.routes.get(i);
@@ -637,6 +643,98 @@ public final class Siding extends SidingSchema implements Utilities {
 		}
 	}
 
+	private void tryDispatch(Vehicle vehicle, Depot depot, long millisElapsed,
+	                         @Nullable ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>> vehiclePositions) {
+		final WaitingDeparture request;
+		final int departureIndex;
+		if (vehiclePositions != null && signalingPlan != null && signalingPlan.routes() != null &&
+				transportMode == TransportMode.TRAIN && data instanceof Simulator simulator) {
+			request = selectPathDeparture(simulator, depot, vehicle, millisElapsed);
+			waitingDeparture = null;
+			if (request == null) return;
+			departureIndex = request.departureIndex;
+		} else {
+			request = null;
+			departureIndex = matchDeparture();
+			if (departureIndex < 0) return;
+		}
+
+		if (!transportMode.continuousMovement && vehicleIdMap.values().stream().anyMatch(other -> other.getDepartureIndex() == departureIndex)) {
+			if (millisElapsed <= MILLIS_PER_HOUR) log.debug("Already deployed vehicle from {} for departure index {}", getDepotName(), departureIndex);
+			return;
+		}
+		final long scheduledMillis = request == null ? departures.getLong(departureIndex) : request.scheduledMillis;
+		if (vehicle.tryStartUp(departureIndex, scheduledMillis, vehiclePositions)) {
+			if (transportMode == TransportMode.TRAIN) vehicle.assignedSlot = slot(departureIndex);
+		} else if (request != null) {
+			waitingDeparture = request;
+			if (data instanceof Simulator simulator) simulator.trainSignaling.reportWaitingDeparture(vehicle, false);
+		}
+	}
+
+	record WaitingDeparture(int departureIndex, long scheduledMillis, long timetableOffset, long repeatInterval, boolean realTime) {
+	}
+
+	record TimetableSlot(long offset, long interval, boolean realTime) {}
+
+	TimetableSlot slot(int index) {
+		return new TimetableSlot(timetableOffset(index), getRepeatInterval(MILLIS_PER_DAY), getArea().getUseRealTime());
+	}
+
+	long timetableOffset(int index) {
+		if (index < 0 || index >= departures.size()) return Long.MIN_VALUE;
+		return departures.getLong(index) - (getArea().getUseRealTime() ? 0 : simulator().getMillisOfGameMidnight());
+	}
+
+	// A row number alone can silently refer to another trip after a timetable rewrite.
+	int matchSavedDeparture(long offset) {
+		int found = -1;
+		for (int i = 0; i < departures.size(); i++) {
+			if (timetableOffset(i) != offset) continue;
+			if (found >= 0) return -1;
+			found = i;
+		}
+		return found;
+	}
+
+	// Select the most recent occurrence, including across midnight. A new request must have
+	// actually fallen in this tick's (now - millisElapsed, now] window. Never replay missed slots.
+	@Nullable
+	private WaitingDeparture selectPathDeparture(Simulator simulator, Depot depot, Vehicle vehicle, long millisElapsed) {
+		final long repeatInterval = getRepeatInterval(MILLIS_PER_DAY);
+		if (departures.isEmpty() || repeatInterval <= 0) return null;
+		final long now = simulator.getCurrentMillis();
+		int index = 0;
+		long age = repeatInterval;
+		for (int i = 0; i < departures.size(); i++) {
+			final long elapsed = Math.floorMod(now - departures.getLong(i), repeatInterval);
+			if (elapsed < age) {
+				index = i;
+				age = elapsed;
+			}
+		}
+
+		// Past half the period, circularDifference would interpret a late vehicle as early.
+		final long maxDelay = Math.min(MAX_DISPATCH_DELAY_MILLIS, repeatInterval / 2);
+		if (age >= maxDelay) {
+			if (waitingDeparture != null && now - waitingDeparture.scheduledMillis >= maxDelay) {
+				simulator.trainSignaling.reportWaitingDeparture(vehicle, true);
+			}
+			return null;
+		}
+
+		// setGameTime rewrites the timetable. Compare the slot relative to game midnight
+		// without refreshing the original deadline at every clock correction.
+		final boolean realTime = depot.getUseRealTime();
+		final long offset = timetableOffset(index);
+		if (waitingDeparture != null && waitingDeparture.departureIndex == index && waitingDeparture.timetableOffset == offset &&
+				waitingDeparture.repeatInterval == repeatInterval && waitingDeparture.realTime == realTime &&
+				now >= waitingDeparture.scheduledMillis && now - waitingDeparture.scheduledMillis < maxDelay) {
+			return waitingDeparture;
+		}
+		return age < millisElapsed ? new WaitingDeparture(index, now - age, offset, repeatInterval, realTime) : null;
+	}
+
 	private int matchDeparture() {
 		final long repeatInterval = getRepeatInterval(0);
 		final long offset = departures.isEmpty() || repeatInterval == 0 ? 0 : (data.getCurrentMillis() - departures.getLong(0)) / repeatInterval * repeatInterval;
@@ -650,20 +748,22 @@ public final class Siding extends SidingSchema implements Utilities {
 		return -1;
 	}
 
-	/**
-	 * Should only be called after a path is generated, whether successful or not.
-	 */
-	private void finishGeneratingPath(boolean failed) {
-		if (failed && area != null) {
-			area.sidingPathGenerationFailed();
-		}
-		if (sidingPathFinderSidingToMainRoute.isEmpty() && sidingPathFinderMainRouteToSiding.isEmpty()) {
-			writePathCache();
-			generatePathDistancesAndTimeSegments();
-			if (area != null) {
-				area.finishGeneratingPath(id);
-			}
-		}
+	/** Both searches have finished. Capture missing legs before path compilation clears incomplete paths. */
+	private void finishGeneratingPath(@Nullable Depot area) {
+		final boolean missingExit = pathSidingToMainRoute.isEmpty();
+		final boolean missingReturn = area != null && !area.getRepeatInfinitely() && pathMainRouteToSiding.isEmpty();
+		writePathCache();
+		generatePathDistancesAndTimeSegments(pendingPathSignals);
+		pendingPathSignals = null;
+		if (area == null) return;
+
+		final String errorKey;
+		if (missingExit && missingReturn) errorKey = "siding_paths_not_found";
+		else if (missingExit) errorKey = "siding_exit_path_not_found";
+		else if (missingReturn) errorKey = "siding_return_path_not_found";
+		else if (transportMode == TransportMode.TRAIN) errorKey = signalingPlan == null ? "invalid_rail" : signalingPlan.errorKey();
+		else errorKey = null;
+		area.finishGeneratingPath(this, errorKey);
 	}
 
 	private VehicleDeviationInfo getVehicleDeviationInfo(long currentMillis, int departureIndex, long departureOffset) {
@@ -687,6 +787,7 @@ public final class Siding extends SidingSchema implements Utilities {
 	}
 
 	private void iterateArrivals(long currentMillis, long platformId, long millsBefore, long millisAfter, ArrivalConsumer arrivalConsumer) {
+		final Depot area = getArea();
 		if (area == null || departures.isEmpty()) {
 			return;
 		}
@@ -770,8 +871,10 @@ public final class Siding extends SidingSchema implements Utilities {
 	/**
 	 * After a path is set, generate the distance and time values. Should only be called during initialisation and after a path is generated.
 	 */
-	private void generatePathDistancesAndTimeSegments() {
-		vehicleIdMap.clear();
+	private void generatePathDistancesAndTimeSegments(PathSignalSnapshot pathSignals) {
+		signalingPlan = null;
+		final Depot area = getArea();
+		clearActiveVehicles();
 		pathMainRoute.clear();
 		trips.clear();
 		platformTripStopTimes.clear();
@@ -785,7 +888,10 @@ public final class Siding extends SidingSchema implements Utilities {
 			final boolean overlappingFromRepeating = SidingPathFinder.overlappingPaths(pathMainRoute, pathMainRoute);
 			final double totalVehicleLength = getTotalVehicleLength(vehicleCars);
 
-			if (SidingPathFinder.overlappingPaths(pathSidingToMainRoute, pathMainRoute)) {
+			// The first platform may be stored at the end of the siding leg. It still belongs to the main route.
+			final boolean sharedFirstRail = SidingPathFinder.overlappingPaths(pathSidingToMainRoute, pathMainRoute);
+			final int firstMainRailIndex = pathSidingToMainRoute.size() - (sharedFirstRail ? 1 : 0);
+			if (sharedFirstRail) {
 				final PathData pathData = pathMainRoute.removeFirst();
 				if (area.getRepeatInfinitely() && !overlappingFromRepeating) {
 					pathMainRoute.add(pathData);
@@ -794,6 +900,12 @@ public final class Siding extends SidingSchema implements Utilities {
 				if (area.getRepeatInfinitely() && overlappingFromRepeating) {
 					pathSidingToMainRoute.add(pathMainRoute.removeFirst());
 				}
+			}
+
+			if (pathMainRoute.isEmpty()) {
+				pathSidingToMainRoute.clear();
+				pathMainRouteToSiding.clear();
+				return;
 			}
 
 			if (SidingPathFinder.overlappingPaths(pathMainRoute, pathMainRouteToSiding)) {
@@ -931,30 +1043,14 @@ public final class Siding extends SidingSchema implements Utilities {
 			}
 
 			timeOffsetForRepeating = time - timeOffsetForRepeating;
+			if (transportMode == TransportMode.TRAIN && data instanceof Simulator simulator) {
+				final VehiclePathLayout vehiclePath = VehiclePathLayout.fromCompleteSegments(pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, area.getRepeatInfinitely());
+				if (vehiclePath != null) {
+					final int mainRouteEndIndex = pathSidingToMainRoute.size() + pathMainRoute.size();
+					signalingPlan = SidingSignalingPlan.compile(simulator, vehiclePath, pathSignals, firstMainRailIndex, mainRouteEndIndex);
+				}
+			}
 		}
-	}
-
-	public static double getRailLength(double rawRailLength) {
-		return Utilities.round(rawRailLength, 3);
-	}
-
-	public static ObjectImmutableList<ReaderBase> savePathDataReaderBase(ReaderBase readerBase, String key) {
-		final ObjectArrayList<ReaderBase> tempReaders = new ObjectArrayList<>();
-		readerBase.iterateReaderArray(key, tempReaders::clear, tempReaders::add);
-		return new ObjectImmutableList<>(tempReaders);
-	}
-
-	public static double getTotalVehicleLength(ObjectArrayList<VehicleCar> vehicleCars) {
-		double totalVehicleLength = 0;
-		for (int i = 0; i < vehicleCars.size(); i++) {
-			totalVehicleLength += vehicleCars.get(i).getTotalLength(i == 0, i == vehicleCars.size() - 1);
-		}
-		return totalVehicleLength;
-	}
-
-	public static double roundAcceleration(double acceleration) {
-		final double tempAcceleration = Utilities.round(acceleration, 8);
-		return tempAcceleration <= 0 ? ACCELERATION_DEFAULT : Utilities.clampSafe(tempAcceleration, MIN_ACCELERATION, MAX_ACCELERATION);
 	}
 
 	/**
@@ -963,30 +1059,34 @@ public final class Siding extends SidingSchema implements Utilities {
 	 * @return the new slower speed or -1 if no change
 	 */
 	public static double getUpcomingSlowerSpeed(ObjectList<PathData> path, int currentIndex, double railProgress, double currentSpeed, double deceleration) {
+		return getUpcomingSlowerSpeed(path, currentIndex, railProgress, currentSpeed, deceleration, null);
+	}
+
+	// Timetable generation passes a finite list. A running train can see real rails beyond the end marker.
+	static double getUpcomingSlowerSpeed(ObjectList<PathData> path, int currentIndex, double railProgress, double currentSpeed, double deceleration,
+	                                    @Nullable VehiclePathLayout loop) {
 		final double stoppingDistance = 0.5 * currentSpeed * currentSpeed / deceleration;
-		int index = currentIndex + 1;
+		final int limit = loop == null ? path.size() : loop.endOfSinglePass(currentIndex);
 		double railSpeed = -1;
 		double bestDistance = 0;
 
-		while (true) {
+		for (int i = currentIndex + 1; i < limit; i++) {
+			// Keep the distance to the next lap's first rail measured from this lap's head.
+			final int index = loop == null ? i : loop.pathIndex(i);
 			final PathData pathData = Utilities.getElement(path, index);
-			if (pathData == null) {
-				return -1;
-			}
-
+			if (pathData == null) return -1;
+			final double offset = loop != null && i >= loop.repeatEndIndex() ? loop.repeatLength() : 0;
 			final double newRailSpeed = pathData.getSpeedLimitMetersPerMillisecond();
-			final double distance = pathData.getStartDistance() - railProgress;
+			final double distance = pathData.getStartDistance() + offset - railProgress;
 			if (newRailSpeed < currentSpeed && distance >= bestDistance && distance <= 0.5 * (currentSpeed * currentSpeed - newRailSpeed * newRailSpeed) / deceleration) {
 				railSpeed = newRailSpeed;
 				bestDistance = distance;
 			}
 
-			if (pathData.getEndDistance() >= railProgress + stoppingDistance) {
-				return railSpeed;
-			}
-
-			index++;
+			if (pathData.getEndDistance() + offset >= railProgress + stoppingDistance) return railSpeed;
 		}
+		// Preserve the finite path's end-of-journey rule. A very short loop may fit inside the braking distance.
+		return loop == null ? -1 : railSpeed;
 	}
 
 	private record RoutePlatformInfo(Route route, int routeIndex, long platformId, String customDestination) {

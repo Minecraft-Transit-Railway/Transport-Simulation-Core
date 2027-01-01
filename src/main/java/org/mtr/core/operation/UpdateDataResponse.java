@@ -4,61 +4,45 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.data.*;
 import org.mtr.core.generated.operation.UpdateDataResponseSchema;
-import org.mtr.core.serializer.ReaderBase;
-import org.mtr.core.serializer.SerializedDataBase;
+
+import java.io.IOException;
 
 public final class UpdateDataResponse extends UpdateDataResponseSchema {
 
 	private final Data data;
+	// Only the server callback knows the initiating player. This is never part of the broadcast.
+	private @Nullable ParamMessage rejection;
 
 	public UpdateDataResponse(Data data) {
 		this.data = data;
 	}
 
-	public UpdateDataResponse(ReaderBase readerBase, Data data) {
-		super(readerBase);
+	public UpdateDataResponse(Fields fields, Data data) {
+		super(fields);
 		this.data = data;
-		updateData(readerBase);
 	}
 
-	@Override
-	protected Data stationsDataParameter() {
-		return data;
+	public UpdateDataResponse(MessageUnpacker in, Data data) throws IOException {
+		super(in, data);
+		this.data = data;
 	}
 
-	@Override
-	protected Data platformsDataParameter() {
-		return data;
+	UpdateDataResponse reject(ParamMessage reason) {
+		rejection = reason;
+		return this;
 	}
 
-	@Override
-	protected Data sidingsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data routesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data depotsDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data homesDataParameter() {
-		return data;
-	}
-
-	@Override
-	protected Data landmarksDataParameter() {
-		return data;
+	public @Nullable ParamMessage getRejection() {
+		return rejection;
 	}
 
 	public void write() {
+		if (!(this.data instanceof final ClientData data)) {
+			throw new IllegalStateException("Apply decoded entities to client data only");
+		}
 		stations.forEach(station -> update(station, data.stations, data.stationIdMap.get(station.getId())));
 		platforms.forEach(platform -> update(platform, data.platforms, data.platformIdMap.get(platform.getId())));
 		sidings.forEach(siding -> update(siding, data.sidings, data.sidingIdMap.get(siding.getId())));
@@ -71,17 +55,21 @@ public final class UpdateDataResponse extends UpdateDataResponseSchema {
 		});
 		depots.forEach(depot -> update(depot, data.depots, data.depotIdMap.get(depot.getId())));
 		rails.forEach(rail -> update(rail, data.rails, data.railIdMap.get(rail.getHexId())));
-		if (data instanceof ClientData) {
-			simplifiedRoutes.forEach(simplifiedRoute -> update(simplifiedRoute, ((ClientData) data).simplifiedRoutes, ((ClientData) data).simplifiedRoutes.stream().filter(existingSimplifiedRoute -> existingSimplifiedRoute.getId() == simplifiedRoute.getId()).findFirst().orElse(null)));
-			((ClientData) data).simplifiedRoutes.removeIf(simplifiedRoute -> hiddenRouteIds.contains(simplifiedRoute.getId()));
-		}
+		simplifiedRoutes.forEach(simplifiedRoute -> update(simplifiedRoute, data.simplifiedRoutes, data.simplifiedRoutes.stream().filter(existingSimplifiedRoute -> existingSimplifiedRoute.getId() == simplifiedRoute.getId()).findFirst().orElse(null)));
+		data.simplifiedRoutes.removeIf(simplifiedRoute -> hiddenRouteIds.contains(simplifiedRoute.getId()));
 		homes.forEach(home -> update(home, data.homes, data.homeIdMap.get(home.getId())));
 		landmarks.forEach(landmark -> update(landmark, data.landmarks, data.landmarkIdMap.get(landmark.getId())));
 		data.sync();
 	}
 
 	public void addDepot(Depot depot) {
-		depots.add(depot);
+		// The simulator can start another generation before the client thread encodes this batch.
+		final var fields = new DepotCommon.Fields(depot);
+		fields.routeIds = fields.routeIds.clone();
+		fields.frequencies = fields.frequencies.clone();
+		fields.realTimeDepartures = fields.realTimeDepartures.clone();
+		fields.generationErrors = fields.generationErrors.clone();
+		depots.add(new DepotCommon(fields, data));
 	}
 
 	ObjectArrayList<Station> getStations() {
@@ -92,7 +80,7 @@ public final class UpdateDataResponse extends UpdateDataResponseSchema {
 		return platforms;
 	}
 
-	ObjectArrayList<Siding> getSidings() {
+	ObjectArrayList<SidingCommon> getSidings() {
 		return sidings;
 	}
 
@@ -104,7 +92,7 @@ public final class UpdateDataResponse extends UpdateDataResponseSchema {
 		return simplifiedRoutes;
 	}
 
-	ObjectArrayList<Depot> getDepots() {
+	ObjectArrayList<DepotCommon> getDepots() {
 		return depots;
 	}
 
@@ -112,15 +100,15 @@ public final class UpdateDataResponse extends UpdateDataResponseSchema {
 		return rails;
 	}
 
-	ObjectArrayList<Home> getHomes() {
+	ObjectArrayList<HomeCommon> getHomes() {
 		return homes;
 	}
 
-	ObjectArrayList<Landmark> getLandmarks() {
+	ObjectArrayList<LandmarkCommon> getLandmarks() {
 		return landmarks;
 	}
 
-	private static <T extends SerializedDataBase> void update(T newData, ObjectSet<T> dataSet, @Nullable T existingData) {
+	private static <T> void update(T newData, ObjectSet<T> dataSet, @Nullable T existingData) {
 		if (existingData != null) {
 			dataSet.remove(existingData);
 		}

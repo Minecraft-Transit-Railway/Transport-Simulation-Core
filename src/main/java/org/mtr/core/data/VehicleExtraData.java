@@ -1,18 +1,16 @@
 package org.mtr.core.data;
 
-import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.booleans.BooleanBooleanImmutablePair;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import it.unimi.dsi.fastutil.objects.ObjectImmutableList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
+import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.VehicleExtraDataSchema;
-import org.mtr.core.serializer.JsonReader;
-import org.mtr.core.serializer.ReaderBase;
 import org.mtr.core.tool.Utilities;
 
+import java.io.IOException;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -31,48 +29,79 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 
 	public final ObjectImmutableList<PathData> immutablePath;
 	public final ObjectImmutableList<VehicleCar> immutableVehicleCars;
-	/**
-	 * Per-car passenger occupancy sets (runtime only, rebuilt on load). Indexed by car number.
-	 */
-	public final ObjectImmutableList<ObjectArraySet<Passenger>> passengers;
 
-	private VehicleExtraData(long depotId, long sidingId, double railLength, double totalVehicleLength, long repeatIndex1, long repeatIndex2, double acceleration, double deceleration, boolean isManualAllowed, double maxManualSpeed, long manualToAutomaticTime, double totalDistance, double defaultPosition, ObjectArrayList<VehicleCar> vehicleCars, ObjectArrayList<PathData> path) {
+	private VehicleExtraData(long depotId, long sidingId, double railLength, double totalVehicleLength, long repeatIndex1, long repeatIndex2, double acceleration, double deceleration, boolean isManualAllowed, double maxManualSpeed, long manualToAutomaticTime, double totalDistance, double defaultPosition, ObjectArrayList<VehicleCar> vehicleCars, ObjectImmutableList<PathData> path) {
 		super(depotId, sidingId, railLength, totalVehicleLength, repeatIndex1, repeatIndex2, acceleration, deceleration, isManualAllowed, maxManualSpeed, manualToAutomaticTime, totalDistance, defaultPosition);
 		this.path.clear();
 		this.path.addAll(path);
-		immutablePath = new ObjectImmutableList<>(path);
+		immutablePath = path;
 		this.vehicleCars.clear();
 		this.vehicleCars.addAll(vehicleCars);
 		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
-		passengers = new ObjectImmutableList<>(vehicleCars.stream().map(vehicleCar -> new ObjectArraySet<Passenger>()).toList());
 	}
 
-	public VehicleExtraData(ReaderBase readerBase) {
-		super(readerBase);
-		updateData(readerBase);
+	public VehicleExtraData(Fields fields) {
+		super(fields);
 		immutablePath = new ObjectImmutableList<>(path);
 		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
-		passengers = new ObjectImmutableList<>(vehicleCars.stream().map(vehicleCar -> new ObjectArraySet<Passenger>()).toList());
+	}
+
+	public VehicleExtraData(MessageUnpacker in) throws IOException {
+		super(in);
+		immutablePath = new ObjectImmutableList<>(path);
+		immutableVehicleCars = new ObjectImmutableList<>(vehicleCars);
+	}
+
+	private Fields copyWithoutPath() {
+		final Fields copy = new Fields(this);
+		// Isolate list membership. PathData (including its speed cache) and interchange entries
+		// are still shared with the simulator until the update has been encoded.
+		copy.path = new ObjectArrayList<>();
+		copy.vehicleCars = new ObjectArrayList<>(vehicleCars);
+		copy.ridingEntities = new ObjectArrayList<>(ridingEntities);
+		copy.interchangeColorsForStationNameList = new ObjectArrayList<>(interchangeColorsForStationNameList);
+		return copy;
+	}
+
+	VehicleExtraData copyRepeatingTrainPath(int firstIndex, boolean tailOnPreviousLap) {
+		final Fields copy = copyWithoutPath();
+		final int end = getRepeatIndex2();
+		if (tailOnPreviousLap) {
+			final double lap = totalDistance - path.get(getRepeatIndex1()).getStartDistance();
+			for (int i = firstIndex; i < end; i++) {
+				final PathData section = path.get(i);
+				copy.path.add(new PathData(section, section.getStartDistance() - lap, section.getEndDistance() - lap));
+			}
+		}
+		// The backwards scan can finish immediately before the first rail of this lap.
+		final int start = tailOnPreviousLap || firstIndex == end ? getRepeatIndex1() : firstIndex;
+		for (int i = start; i < end; i++) {
+			final PathData section = path.get(i);
+			if (i > start && section.getStartDistance() > stoppingPoint) break;
+			copy.path.add(section);
+		}
+		return new VehicleExtraData(copy);
 	}
 
 	public VehicleExtraData copy(int pathUpdateIndex) {
-		final VehicleExtraData newVehicleExtraData = new VehicleExtraData(new JsonReader(Utilities.getJsonObjectFromData(this)));
-		newVehicleExtraData.path.clear();
+		final Fields copy = copyWithoutPath();
 
 		for (int i = pathUpdateIndex; i <= path.size(); i++) {
-			if (i == path.size() && !path.isEmpty()) {
-				newVehicleExtraData.path.add(0, path.getFirst());
+			if (i == path.size()) {
+				if (!path.isEmpty()) {
+					copy.path.add(0, path.getFirst());
+				}
 			} else {
 				final PathData pathData = path.get(i);
 				if (i == pathUpdateIndex || pathData.getStartDistance() <= stoppingPoint) {
-					newVehicleExtraData.path.add(pathData);
+					copy.path.add(pathData);
 				} else {
 					break;
 				}
 			}
 		}
 
-		return newVehicleExtraData;
+		return new VehicleExtraData(copy);
 	}
 
 	public long getDepotId() {
@@ -451,32 +480,27 @@ public class VehicleExtraData extends VehicleExtraDataSchema {
 		ObjectArrayList<PathData> pathSidingToMainRoute, ObjectArrayList<PathData> pathMainRoute, ObjectArrayList<PathData> pathMainRouteToSiding, PathData defaultPathData,
 		boolean repeatInfinitely, double acceleration, double deceleration, boolean isManualAllowed, double maxManualSpeed, long manualToAutomaticTime
 	) {
-		final double newRailLength = Siding.getRailLength(railLength);
-		final double newTotalVehicleLength = Siding.getTotalVehicleLength(vehicleCars);
-		final ObjectArrayList<PathData> path = createPathData(pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, repeatInfinitely, defaultPathData);
-		final long repeatIndex1 = pathSidingToMainRoute.size();
-		final long repeatIndex2 = repeatInfinitely ? repeatIndex1 + pathMainRoute.size() : 0;
-		final double newAcceleration = Siding.roundAcceleration(acceleration);
-		final double newDeceleration = Siding.roundAcceleration(deceleration);
-		final double totalDistance = path.isEmpty() ? 0 : (repeatInfinitely && repeatIndex2 < path.size() ? Utilities.getElement(path, (int) repeatIndex2).getStartDistance() : Utilities.getElement(path, -1).getEndDistance());
-		final double defaultPosition = (newRailLength + newTotalVehicleLength) / 2;
-		return new VehicleExtraData(depotId, sidingId, newRailLength, newTotalVehicleLength, repeatIndex1, repeatIndex2, newAcceleration, newDeceleration, isManualAllowed, Math.max(Utilities.kilometersPerHourToMetersPerMillisecond(1), maxManualSpeed), manualToAutomaticTime, totalDistance, defaultPosition, vehicleCars, path);
+		VehiclePathLayout vehiclePath = VehiclePathLayout.fromCompleteSegments(pathSidingToMainRoute, pathMainRoute, pathMainRouteToSiding, repeatInfinitely);
+		if (vehiclePath == null) {
+			// Preserve the public factory's existing single-rail fallback, including its repeat metadata.
+			final int repeatStartIndex = pathSidingToMainRoute.size();
+			final int repeatEndIndex = repeatInfinitely ? repeatStartIndex + pathMainRoute.size() : 0;
+			final double totalDistance = repeatInfinitely && repeatEndIndex == 0 ? defaultPathData.getStartDistance() : defaultPathData.getEndDistance();
+			vehiclePath = new VehiclePathLayout(ObjectImmutableList.of(defaultPathData), repeatStartIndex, repeatEndIndex, totalDistance);
+		}
+		return create(depotId, sidingId, railLength, vehicleCars, vehiclePath, acceleration, deceleration, isManualAllowed, maxManualSpeed, manualToAutomaticTime);
 	}
 
-	private static ObjectArrayList<PathData> createPathData(ObjectArrayList<PathData> pathSidingToMainRoute, ObjectArrayList<PathData> pathMainRoute, ObjectArrayList<PathData> pathMainRouteToSiding, boolean repeatInfinitely, PathData defaultPathData) {
-		final ObjectArrayList<PathData> tempPath = new ObjectArrayList<>();
-		if (pathSidingToMainRoute.isEmpty() || pathMainRoute.isEmpty() || !repeatInfinitely && pathMainRouteToSiding.isEmpty()) {
-			tempPath.add(defaultPathData);
-		} else {
-			tempPath.addAll(pathSidingToMainRoute);
-			tempPath.addAll(pathMainRoute);
-			if (repeatInfinitely) {
-				tempPath.add(new PathData(new PathData(new JsonReader(new JsonObject())), Utilities.getElement(pathMainRoute, -1).getEndDistance(), Double.MAX_VALUE));
-			} else {
-				tempPath.addAll(pathMainRouteToSiding);
-			}
-		}
-		return tempPath;
+	static VehicleExtraData create(
+		long depotId, long sidingId, double railLength, ObjectArrayList<VehicleCar> vehicleCars, VehiclePathLayout vehiclePath,
+		double acceleration, double deceleration, boolean isManualAllowed, double maxManualSpeed, long manualToAutomaticTime
+	) {
+		final double newRailLength = Siding.getRailLength(railLength);
+		final double newTotalVehicleLength = Siding.getTotalVehicleLength(vehicleCars);
+		final double newAcceleration = Siding.roundAcceleration(acceleration);
+		final double newDeceleration = Siding.roundAcceleration(deceleration);
+		final double defaultPosition = (newRailLength + newTotalVehicleLength) / 2;
+		return new VehicleExtraData(depotId, sidingId, newRailLength, newTotalVehicleLength, vehiclePath.repeatStartIndex(), vehiclePath.repeatEndIndex(), newAcceleration, newDeceleration, isManualAllowed, Math.max(Utilities.kilometersPerHourToMetersPerMillisecond(1), maxManualSpeed), manualToAutomaticTime, vehiclePath.totalDistance(), defaultPosition, vehicleCars, vehiclePath.path());
 	}
 
 	private static long getId(@Nullable NameColorDataBase data) {

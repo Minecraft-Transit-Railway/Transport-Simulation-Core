@@ -4,13 +4,13 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import org.mtr.core.generated.data.LiftSchema;
-import org.mtr.core.serializer.ReaderBase;
+import org.mtr.core.operation.LiftCustomizationRequest;
 import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.Utilities;
 import org.mtr.core.tool.Vector;
-import org.mtr.legacy.data.DataFixer;
 
+import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -20,31 +20,19 @@ public class Lift extends LiftSchema implements Utilities {
 	private Position minPosition = new Position(0, 0, 0);
 	private Position maxPosition = new Position(0, 0, 0);
 	private final LongArrayList distances = new LongArrayList();
-	/**
-	 * If a lift is clientside, don't close the doors or add instructions. Always wait for a socket update instead.
-	 */
-	private final boolean isClientside;
 
 	private static final float MAX_SPEED = 10F / MILLIS_PER_SECOND; // 10 m/s
 	private static final int DOOR_OPEN_TIME = 2000;
-	private static final int DOOR_MOVE_TIME = Vehicle.DOOR_MOVE_TIME / 2;
+	private static final int DOOR_MOVE_TIME = VehicleCommon.DOOR_MOVE_TIME / 2;
 	private static final int DOOR_DELAY = 500;
 	private static final int STOPPING_TIME = DOOR_MOVE_TIME * 2 + DOOR_OPEN_TIME + DOOR_DELAY;
 
 	public Lift(Data data) {
 		super(TransportMode.values()[0], data);
-		this.isClientside = !(data instanceof Simulator);
 	}
 
-	public Lift(ReaderBase readerBase, Data data) {
-		super(DataFixer.convertLift(readerBase), data);
-		this.isClientside = !(data instanceof Simulator);
-		updateData(readerBase);
-	}
-
-	@Override
-	public void updateData(ReaderBase readerBase) {
-		super.updateData(readerBase);
+	public Lift(Fields fields, Data data) {
+		super(fields, data);
 		setDistances();
 		needsUpdate = true;
 	}
@@ -54,32 +42,52 @@ public class Lift extends LiftSchema implements Utilities {
 		return !floors.isEmpty();
 	}
 
+	/** Capture on the simulation thread before queuing an update. The list elements have immutable network fields. */
+	public Fields snapshot() {
+		final Fields fields = new Fields(this);
+		fields.floors = new ObjectArrayList<>(floors);
+		fields.instructions = new ObjectArrayList<>(instructions);
+		fields.ridingEntities = new ObjectArrayList<>(ridingEntities);
+		return fields;
+	}
+
 	public void tick(long millisElapsed) {
-		if (stoppingCoolDown > 0) {
-			stoppingCoolDown = Math.max(stoppingCoolDown - millisElapsed, 0);
-			if (stoppingCoolDown == 0) {
-				if (isClientside) {
-					stoppingCoolDown = 1; // clientside lifts should always wait for a socket update before moving
-				} else {
-					needsUpdate = true;
+		if (data instanceof final Simulator simulator) {
+			advance(millisElapsed, true);
+			simulator.clients.forEach(client -> {
+				if (Utilities.isBetween(client.getPosition(), minPosition, maxPosition, client.getUpdateRadius())) {
+					client.update(this, needsUpdate);
 				}
+			});
+			needsUpdate = false;
+		} else {
+			advance(millisElapsed, false);
+		}
+	}
+
+	/** Clients interpolate motion, but only the simulator may consume a stop or release the doors. */
+	private void advance(long millisElapsed, boolean simulate) {
+		if (stoppingCoolDown > 0) {
+			stoppingCoolDown = Math.max(stoppingCoolDown - millisElapsed, simulate ? 0 : 1);
+			if (stoppingCoolDown == 0) {
+				needsUpdate = true;
 			}
 		} else {
 			if (instructions.isEmpty()) {
-				speed = Math.max(Math.abs(speed) - Siding.ACCELERATION_DEFAULT * millisElapsed, 0) * Math.signum(speed);
+				speed = Math.max(Math.abs(speed) - SidingCommon.ACCELERATION_DEFAULT * millisElapsed, 0) * Math.signum(speed);
 			} else {
 				final long nextInstructionProgress = getProgress(instructions.getFirst().getFloor());
 
-				if (speed * speed / 2 / Siding.ACCELERATION_DEFAULT > Math.abs(nextInstructionProgress - railProgress)) {
-					speed = Math.max(Math.abs(speed) - Siding.ACCELERATION_DEFAULT * millisElapsed, Siding.ACCELERATION_DEFAULT) * Math.signum(speed);
+				if (speed * speed / 2 / SidingCommon.ACCELERATION_DEFAULT > Math.abs(nextInstructionProgress - railProgress)) {
+					speed = Math.max(Math.abs(speed) - SidingCommon.ACCELERATION_DEFAULT * millisElapsed, SidingCommon.ACCELERATION_DEFAULT) * Math.signum(speed);
 				} else {
-					speed = Utilities.clampSafe(speed + Siding.ACCELERATION_DEFAULT * millisElapsed * Math.signum(nextInstructionProgress - railProgress), -MAX_SPEED, MAX_SPEED);
+					speed = Utilities.clampSafe(speed + SidingCommon.ACCELERATION_DEFAULT * millisElapsed * Math.signum(nextInstructionProgress - railProgress), -MAX_SPEED, MAX_SPEED);
 				}
 
 				if (Math.abs(railProgress - nextInstructionProgress) <= Math.abs(speed * millisElapsed)) {
 					railProgress = nextInstructionProgress;
 					speed = 0;
-					if (!isClientside) {
+					if (simulate) {
 						instructions.removeFirst();
 						stoppingCoolDown = STOPPING_TIME;
 						needsUpdate = true;
@@ -89,16 +97,6 @@ public class Lift extends LiftSchema implements Utilities {
 
 			railProgress = Utilities.clampSafe(railProgress + speed * millisElapsed, 0, getProgress(Integer.MAX_VALUE));
 		}
-
-		if (data instanceof final Simulator simulator) {
-			simulator.clients.forEach(client -> {
-				if (Utilities.isBetween(client.getPosition(), minPosition, maxPosition, client.getUpdateRadius())) {
-					client.update(this, needsUpdate);
-				}
-			});
-
-			needsUpdate = false;
-		}
 	}
 
 	/**
@@ -107,7 +105,7 @@ public class Lift extends LiftSchema implements Utilities {
 	 * @return the distance the lift has to travel before fulfilling the instruction or -1 if button can't be pressed
 	 */
 	public double pressButton(LiftInstruction liftInstruction, boolean add) {
-		if (isClientside) {
+		if (!(data instanceof Simulator)) {
 			return -1;
 		}
 
@@ -120,7 +118,7 @@ public class Lift extends LiftSchema implements Utilities {
 		final LiftDirection buttonDirection = liftInstruction.getDirection();
 		// Track the lift direction, progress, and distance covered when iterating through the existing instructions
 		LiftDirection tempDirection = getDirection();
-		double tempProgress = railProgress + speed * speed / 2 / Siding.ACCELERATION_DEFAULT * Math.signum(speed);
+		double tempProgress = railProgress + speed * speed / 2 / SidingCommon.ACCELERATION_DEFAULT * Math.signum(speed);
 		double distance = 0;
 
 		for (int i = 0; i < instructions.size(); i++) {
@@ -198,7 +196,7 @@ public class Lift extends LiftSchema implements Utilities {
 
 	public Vector getPosition(BiFunction<Position, Position, ObjectArrayList<Vector>> trackProvider) {
 		return currentFloorCallback((percentage, index) -> {
-			final ObjectArrayList<Vector> trackPositions = trackProvider.apply(floors.get(index - 1).getPosition(), floors.get(index).getPosition());
+			final ObjectArrayList<Vector> trackPositions = trackProvider.apply(floors.get(index - 1).position(), floors.get(index).position());
 			final double progress = percentage * (trackPositions.size() - 1);
 			final int trackIndex = (int) Math.floor(progress);
 			final double trackPercentage = progress - trackIndex;
@@ -247,7 +245,7 @@ public class Lift extends LiftSchema implements Utilities {
 	}
 
 	public LiftFloor getCurrentFloor() {
-		return currentFloorCallback((percentage, index) -> floors.get(index - (percentage < 0.5 ? 1 : 0)), new LiftFloor(new Position(0, 0, 0)));
+		return currentFloorCallback((percentage, index) -> floors.get(index - (percentage < 0.5 ? 1 : 0)), LiftFloor.DEFAULT);
 	}
 
 	public LiftDirection getDirection() {
@@ -256,6 +254,14 @@ public class Lift extends LiftSchema implements Utilities {
 		} else {
 			return LiftDirection.fromDifference(getProgress(instructions.getFirst().getFloor()) - railProgress);
 		}
+	}
+
+	public void applyCustomization(LiftCustomizationRequest request) {
+		setDimensions(request.height(), request.width(), request.depth(), request.offsetX(), request.offsetY(), request.offsetZ());
+		setIsDoubleSided(request.isDoubleSided());
+		setStyle(request.style());
+		setAngle(request.angle());
+		needsUpdate = true;
 	}
 
 	public void setDimensions(double height, double width, double depth, double offsetX, double offsetY, double offsetZ) {
@@ -279,7 +285,7 @@ public class Lift extends LiftSchema implements Utilities {
 		this.angle = angle;
 	}
 
-	public void setFloors(ObjectArrayList<LiftFloor> liftFloors) {
+	public void setFloors(List<LiftFloor> liftFloors) {
 		floors.clear();
 		floors.addAll(liftFloors);
 		instructions.clear();
@@ -287,31 +293,17 @@ public class Lift extends LiftSchema implements Utilities {
 		needsUpdate = true;
 	}
 
-	public void setFloors(Lift lift) {
-		if (lift != this) {
-			setFloors(lift.floors);
-		}
-	}
-
 	public int getFloorIndex(Position position) {
 		for (int i = 0; i < floors.size(); i++) {
-			if (position.equals(floors.get(i).getPosition())) {
+			if (position.equals(floors.get(i).position())) {
 				return i;
 			}
 		}
 		return -1;
 	}
 
-	public boolean overlappingFloors(Lift lift) {
-		return lift.floors.stream().anyMatch(liftFloor -> getFloorIndex(liftFloor.getPosition()) >= 0);
-	}
-
-	public void updateFloor(LiftFloor liftFloor) {
-		floors.forEach(currentFloor -> {
-			if (currentFloor.getPosition().equals(liftFloor.getPosition())) {
-				currentFloor.setNumberAndDescription(liftFloor.getNumber(), liftFloor.getDescription());
-			}
-		});
+	public boolean overlappingFloors(List<LiftFloor> otherFloors) {
+		return otherFloors.stream().anyMatch(liftFloor -> getFloorIndex(liftFloor.position()) >= 0);
 	}
 
 	private void setDistances() {
@@ -325,7 +317,7 @@ public class Lift extends LiftSchema implements Utilities {
 		long distance = 0;
 
 		for (int i = 0; i < floors.size(); i++) {
-			final Position position = floors.get(i).getPosition();
+			final Position position = floors.get(i).position();
 			minX = Math.min(minX, position.getX());
 			maxX = Math.max(maxX, position.getX());
 			minY = Math.min(minY, position.getY());
@@ -336,7 +328,7 @@ public class Lift extends LiftSchema implements Utilities {
 			if (i == 0) {
 				distances.add(0);
 			} else {
-				distance += position.manhattanDistance(floors.get(i - 1).getPosition());
+				distance += position.manhattanDistance(floors.get(i - 1).position());
 				distances.add(distance);
 			}
 		}
