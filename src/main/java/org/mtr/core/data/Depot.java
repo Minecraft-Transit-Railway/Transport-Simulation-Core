@@ -81,6 +81,11 @@ public final class Depot extends DepotSchema implements Utilities {
 	public void init() {
 		writePathCache();
 		savedRails.forEach(Siding::init);
+		// Shutdown can interrupt a refresh after the previous paths have been discarded.
+		if (transportMode == TransportMode.TRAIN && lastGeneratedStatus == GeneratedStatus.SUCCESSFUL &&
+				!savedRails.isEmpty() && savedRails.stream().allMatch(siding -> siding.getSignalingPlan() == null)) {
+			updateGenerationStatus(0, GeneratedStatus.NONE, 0, 0);
+		}
 		// A rename must not move a running departure to another siding on reload or first clock sync.
 		useSavedSidingOrder = !savedRails.isEmpty() && savedRails.stream().allMatch(s -> s.pendingRecovery != null &&
 				s.timetableSize == savedRails.size() && s.timetablePosition >= 0 && s.timetablePosition < savedRails.size()) &&

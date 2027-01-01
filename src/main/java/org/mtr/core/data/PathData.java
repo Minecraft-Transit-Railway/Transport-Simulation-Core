@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import org.msgpack.core.MessageUnpacker;
 import org.mtr.core.generated.data.PathDataSchema;
 import org.mtr.core.path.SidingPathFinder;
+import org.mtr.core.simulation.Simulator;
 import org.mtr.core.tool.Angle;
 import org.mtr.core.tool.ConditionalList;
 import org.mtr.core.tool.Utilities;
@@ -60,8 +61,10 @@ public class PathData extends PathDataSchema implements ConditionalList {
 	}
 
 	// A synthetic fallback is useful for rendering, but cannot support a restored authority.
-	boolean matchesPublishedTrainRail(Data data) {
-		final Rail actual = Data.tryGet(data.positionsToRail, startPosition, endPosition);
+	boolean matchesPublishedTrainRail(Simulator simulator) {
+		// Rebuilding a stop at the same coordinates can leave the old path pointing at a deleted ID.
+		if (savedRailBaseId != 0 && !simulator.platformIdMap.containsKey(savedRailBaseId) && !simulator.sidingIdMap.containsKey(savedRailBaseId)) return false;
+		final Rail actual = Data.tryGet(simulator.positionsToRail, startPosition, endPosition);
 		return actual != null && actual == rail && actual.getTransportMode() == TransportMode.TRAIN &&
 				actual.getStartAngle(startPosition) == startAngle && actual.getStartAngle(endPosition) == endAngle &&
 				actual.railMath.isValid() && actual.getSpeedLimitMetersPerMillisecond(startPosition) > 0 &&

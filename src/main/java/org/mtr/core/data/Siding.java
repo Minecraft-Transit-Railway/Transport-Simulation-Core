@@ -144,9 +144,10 @@ public final class Siding extends SidingSchema implements Utilities {
 		if (signalingPlan == null) {
 			if (pendingRecovery == null || pendingRecovery.legacy()) {
 				generatePathDistancesAndTimeSegments(currentPathSignals());
-			} else if (pendingRecovery.canCompile(this) && pathSidingToMainRoute.stream().allMatch(section -> section.matchesPublishedTrainRail(data)) &&
-					pathMainRouteToSiding.stream().allMatch(section -> section.matchesPublishedTrainRail(data)) &&
-					area.getPath().stream().allMatch(section -> section.matchesPublishedTrainRail(data))) {
+			} else if (pendingRecovery.canCompile(this) && data instanceof Simulator simulator &&
+					pathSidingToMainRoute.stream().allMatch(section -> section.matchesPublishedTrainRail(simulator)) &&
+					pathMainRouteToSiding.stream().allMatch(section -> section.matchesPublishedTrainRail(simulator)) &&
+					area.getPath().stream().allMatch(section -> section.matchesPublishedTrainRail(simulator))) {
 				generatePathDistancesAndTimeSegments(pendingRecovery.signals());
 			} else {
 				discardPublishedPath();

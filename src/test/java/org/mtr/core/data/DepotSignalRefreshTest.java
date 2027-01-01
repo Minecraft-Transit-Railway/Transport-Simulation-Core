@@ -130,11 +130,74 @@ final class DepotSignalRefreshTest {
 
 		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
 		assertEquals(2, copy.sidings.size());
+		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, copy.depotIdMap.get(depot.getId()).getLastGeneratedStatus());
 		assertEquals(simulator.pathSignals.signals(), copy.pathSignals.signals());
 		assertEquals(Boolean.FALSE, copy.pathSignals.signals().get(EXIT));
 		for (final Siding siding : copy.sidings) {
 			assertSharedSection(siding.getSignalingPlan(), true);
 		}
+	}
+
+	@Test
+	void shutdownBetweenSidingSearchesDoesNotAdvertiseAnUnpublishedTimetable() {
+		startTwoScheduledTrains();
+		requestRefresh();
+		finishMainRoute();
+		finish(first);
+		assertNull(second.getSignalingPlan());
+		assertTrue(depot.generatingPath());
+		simulator.stop();
+
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		final Depot loaded = copy.depotIdMap.get(depot.getId());
+		assertEquals(DepotCommon.GeneratedStatus.NONE, loaded.getLastGeneratedStatus());
+		assertEquals(0, loaded.getLastGeneratedMillis());
+		assertEquals(2, loaded.savedRails.size());
+		for (Siding siding : loaded.savedRails) assertNull(siding.getSignalingPlan());
+		assertFalse(copy.trainSignaling.hasActiveRuns());
+	}
+
+	@Test
+	void aNewSidingWithoutAPlanDoesNotClearTheOtherSidingsSuccess() {
+		startTwoScheduledTrains();
+		place(simulator, Rail.newSidingRail(node(0, 12), Angle.E, node(80, 12), Angle.W, Rail.Shape.QUADRATIC,
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new ObjectArrayList<>(), TRAIN));
+		simulator.stop();
+
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		final Depot loaded = copy.depotIdMap.get(depot.getId());
+		assertEquals(3, loaded.savedRails.size());
+		assertEquals(2, loaded.savedRails.stream().filter(s -> s.getSignalingPlan() != null).count());
+		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, loaded.getLastGeneratedStatus());
+	}
+
+	@Test
+	void replacingAPlatformAtTheSamePositionInvalidatesSavedStopsOnBothSidings() {
+		startTwoScheduledTrains();
+		final Route route = depot.routes.getFirst();
+		final long previousId = route.getRoutePlatforms().getFirst().platform.getId();
+		final Rail platform = savedRail(180, 220, false);
+		new DeleteDataRequest().addRailId(platform.getHexId()).delete(simulator);
+		place(simulator, platform);
+		final Platform replacement = simulator.platforms.stream().filter(p -> p.containsPos(node(220, 0))).findFirst().orElseThrow();
+		assertNotEquals(previousId, replacement.getId());
+		route.getRoutePlatforms().add(0, new RoutePlatformData(replacement.getId()));
+		simulator.sync();
+		simulator.stop();
+
+		final Simulator copy = new Simulator("line", new String[]{"line"}, directory, false);
+		final Depot loaded = copy.depotIdMap.get(depot.getId());
+		assertEquals(DepotCommon.GeneratedStatus.PATH_NOT_FOUND, loaded.getLastGeneratedStatus());
+		assertFalse(copy.trainSignaling.hasActiveRuns());
+		assertEquals(2, loaded.savedRails.size());
+		for (Siding siding : loaded.savedRails) {
+			assertNull(siding.getSignalingPlan());
+			assertNull(siding.waitingDeparture);
+		}
+		Depot.generateDepots(copy, ObjectArrayList.of(loaded));
+		for (int i = 0; i < 20; i++) loaded.tick();
+		for (Siding siding : loaded.savedRails) assertSharedSection(finish(siding), true);
+		assertEquals(DepotCommon.GeneratedStatus.SUCCESSFUL, loaded.getLastGeneratedStatus());
 	}
 
 	private Vehicle onlyTrain(Siding siding) {
