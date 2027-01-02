@@ -1,5 +1,11 @@
 package org.mtr.core.simulation;
 
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+
+import java.nio.charset.StandardCharsets;
+
+import java.nio.file.Files;
+
 import it.unimi.dsi.fastutil.ints.IntIntImmutablePair;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.*;
@@ -79,6 +85,7 @@ public class Simulator extends Data implements Utilities {
 	private final FileLoader<Home> fileLoaderHomes;
 	private final FileLoader<Landmark> fileLoaderLandmarks;
 	private final FileLoader<Settings> fileLoaderSettings;
+	private final Path pointsFile;
 	private final Consumer<Settings> writeSettings;
 	private final MessageQueue<Runnable> queuedRuns = new MessageQueue<>();
 	private final ObjectImmutableList<ObjectArrayList<Object2ObjectAVLTreeMap<Position, Object2ObjectAVLTreeMap<Position, VehiclePosition>>>> vehiclePositions;
@@ -161,6 +168,8 @@ public class Simulator extends Data implements Utilities {
 		// Load settings
 		final ObjectArraySet<Settings> settings = new ObjectArraySet<>();
 		fileLoaderSettings = new FileLoader<>(settings, Settings::new, savePath, "settings", threadedFileLoading);
+		pointsFile = savePath.resolve("points.txt");
+		loadPoints();
 		writeSettings = newSettings -> {
 			settings.clear();
 			settings.add(newSettings);
@@ -490,6 +499,7 @@ public class Simulator extends Data implements Utilities {
 				vehiclePositionsForTransportMode.add(new Object2ObjectAVLTreeMap<>());
 			});
 
+			pointsManager.tick(getCurrentMillis());
 			final Client[] clientsSnapshot = clients.isEmpty() ? EMPTY_CLIENTS : clients.toArray(new Client[clients.size()]);
 			rails.forEach(rail -> rail.tick1(clientsSnapshot));
 			rails.forEach(rail -> rail.tick2(millisElapsed));
@@ -550,6 +560,8 @@ public class Simulator extends Data implements Utilities {
 			log.info("Save complete for {} in {} second(s)", dimension, (float) changedAndDuration.rightLong() / MILLIS_PER_SECOND);
 		}
 
+		savePoints();
+
 		// Save settings
 		writeSettings.accept(new Settings(getCurrentMillis()));
 		if (useReducedHash) {
@@ -570,6 +582,42 @@ public class Simulator extends Data implements Utilities {
 			log.info("- Deleted {}: {}", fileLoader.key, deletedCount);
 		}
 		return changedCount > 0 || deletedCount > 0;
+	}
+
+	/**
+	 * Points positions are saved as one "id exit" line each; points in the normal position are not written.
+	 */
+	private void loadPoints() {
+		if (!Files.exists(pointsFile)) {
+			return;
+		}
+		try {
+			final Object2IntOpenHashMap<String> savedExits = new Object2IntOpenHashMap<>();
+			for (final String line : Files.readAllLines(pointsFile, StandardCharsets.UTF_8)) {
+				final String[] split = line.trim().split(" ");
+				if (split.length == 2) {
+					savedExits.put(split[0], Integer.parseInt(split[1]));
+				}
+			}
+			pointsManager.loadSavedExits(savedExits);
+		} catch (Exception e) {
+			log.error("Failed to load points for {}", dimension, e);
+		}
+	}
+
+	private void savePoints() {
+		try {
+			final StringBuilder stringBuilder = new StringBuilder();
+			pointsManager.getSavedExits().forEach((id, exit) -> stringBuilder.append(id).append(' ').append((int) exit).append('\n'));
+			if (stringBuilder.length() == 0) {
+				Files.deleteIfExists(pointsFile);
+			} else {
+				Files.createDirectories(pointsFile.getParent());
+				Files.write(pointsFile, stringBuilder.toString().getBytes(StandardCharsets.UTF_8));
+			}
+		} catch (Exception e) {
+			log.error("Failed to save points for {}", dimension, e);
+		}
 	}
 
 	private record FileLoaderHolder(

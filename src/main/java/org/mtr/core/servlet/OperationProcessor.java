@@ -98,6 +98,8 @@ public final class OperationProcessor {
 	 * Instantly fast-forward depots through one in-game day, by name filter.
 	 */
 	public static final String INSTANT_DEPLOY_BY_DEPOT_NAME = "instant_deploy_by_depot_name";
+	public static final String POINTS = "points";
+	public static final String THROW_POINTS = "throw_points";
 
 	// Server to client
 	/**
@@ -173,6 +175,8 @@ public final class OperationProcessor {
 				new DepotOperationByName(jsonReader).instantDeploy(simulator);
 				yield null;
 			}
+			case POINTS -> new PointsRequest(jsonReader).query(simulator);
+			case THROW_POINTS -> new ThrowPoints(jsonReader).throwPoints(simulator);
 			default -> null;
 		};
 	}

@@ -82,6 +82,14 @@ public class PathData extends PathDataSchema implements ConditionalList {
 		return startPosition.equals(pathData.endPosition) && endPosition.equals(pathData.startPosition);
 	}
 
+	public Position getStartPosition() {
+		return startPosition;
+	}
+
+	public Position getEndPosition() {
+		return endPosition;
+	}
+
 	public Position getOrderedPosition1() {
 		return reversePositions ? endPosition : startPosition;
 	}
